@@ -1,4 +1,0 @@
-Target dependency graph (2 targets)
-Target 'AllExcludingTests' in project 'Aggregate'
-➜ Explicit dependency on target 'ThinkCodeStudio-product' in project 'ThinkCodeStudio'
-Target 'ThinkCodeStudio-product' in project 'ThinkCodeStudio' (no dependencies)
