@@ -1,0 +1,621 @@
+[
+  {
+    "isFramework" : true,
+    "moduleName" : "Accessibility",
+    "modulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/Accessibility-3LYIY9IWSISRV.swiftmodule"
+  },
+  {
+    "isFramework" : true,
+    "moduleName" : "AppKit",
+    "modulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/AppKit-3OK1D47UY8WIW.swiftmodule"
+  },
+  {
+    "isFramework" : true,
+    "moduleName" : "Combine",
+    "modulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/Combine-2XTGDH7W7KQPG.swiftmodule"
+  },
+  {
+    "isFramework" : true,
+    "moduleName" : "CoreData",
+    "modulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/CoreData-2FEIWNFEVS30L.swiftmodule"
+  },
+  {
+    "isFramework" : false,
+    "moduleName" : "CoreFoundation",
+    "modulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/CoreFoundation-2J1QT5MSJW4FZ.swiftmodule"
+  },
+  {
+    "isFramework" : true,
+    "moduleName" : "CoreGraphics",
+    "modulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/CoreGraphics-2QF5TNASP2J8L.swiftmodule"
+  },
+  {
+    "isFramework" : false,
+    "moduleName" : "CoreImage",
+    "modulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/CoreImage-18DRDJXTPH88I.swiftmodule"
+  },
+  {
+    "isFramework" : true,
+    "moduleName" : "CoreText",
+    "modulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/CoreText-2K8Z1NPPZYW9J.swiftmodule"
+  },
+  {
+    "isFramework" : true,
+    "moduleName" : "CoreTransferable",
+    "modulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/CoreTransferable-27UY1WW5BBGOQ.swiftmodule"
+  },
+  {
+    "isFramework" : true,
+    "moduleName" : "CoreVideo",
+    "modulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/CoreVideo-GP4PLQAESH0Q.swiftmodule"
+  },
+  {
+    "isFramework" : false,
+    "moduleName" : "Darwin",
+    "modulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/Darwin-173EN029C7X08.swiftmodule"
+  },
+  {
+    "isFramework" : true,
+    "moduleName" : "DataDetection",
+    "modulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/DataDetection-1LL9MIZ0KG4BN.swiftmodule"
+  },
+  {
+    "isFramework" : true,
+    "moduleName" : "DeveloperToolsSupport",
+    "modulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/DeveloperToolsSupport-148LRWIJ60XS7.swiftmodule"
+  },
+  {
+    "isFramework" : false,
+    "moduleName" : "Dispatch",
+    "modulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/Dispatch-136N35CZKJUSS.swiftmodule"
+  },
+  {
+    "isFramework" : true,
+    "moduleName" : "Foundation",
+    "modulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/Foundation-2GUUR0GRFSOWC.swiftmodule"
+  },
+  {
+    "isFramework" : false,
+    "moduleName" : "IOKit",
+    "modulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/IOKit-1Z7C0QLR7SUR2.swiftmodule"
+  },
+  {
+    "isFramework" : false,
+    "moduleName" : "Metal",
+    "modulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/Metal-2GWWH3MRKR536.swiftmodule"
+  },
+  {
+    "isFramework" : false,
+    "moduleName" : "OSLog",
+    "modulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/OSLog-13MJBIACR7PI5.swiftmodule"
+  },
+  {
+    "isFramework" : false,
+    "moduleName" : "ObjectiveC",
+    "modulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/ObjectiveC-339TNCTTCUKO7.swiftmodule"
+  },
+  {
+    "isFramework" : false,
+    "moduleName" : "Observation",
+    "modulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/Observation-2HZHTRIRASN4.swiftmodule"
+  },
+  {
+    "isFramework" : false,
+    "moduleName" : "QuartzCore",
+    "modulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/QuartzCore-1F1KE9YYDQNFX.swiftmodule"
+  },
+  {
+    "isFramework" : false,
+    "moduleName" : "Spatial",
+    "modulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/Spatial-26VN7C19AFI7T.swiftmodule"
+  },
+  {
+    "isFramework" : false,
+    "moduleName" : "Swift",
+    "modulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/Swift-2DFPOPOHGPNTS.swiftmodule"
+  },
+  {
+    "isFramework" : true,
+    "moduleName" : "SwiftUI",
+    "modulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/SwiftUI-3POFKRALQ6Z1J.swiftmodule"
+  },
+  {
+    "isFramework" : true,
+    "moduleName" : "SwiftUICore",
+    "modulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/SwiftUICore-2FX5W9C9TFPME.swiftmodule"
+  },
+  {
+    "isFramework" : true,
+    "moduleName" : "Symbols",
+    "modulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/Symbols-ONDEL1QJIJM8.swiftmodule"
+  },
+  {
+    "isFramework" : false,
+    "moduleName" : "System",
+    "modulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/System-202POT0RWYYU9.swiftmodule"
+  },
+  {
+    "isFramework" : false,
+    "moduleName" : "UniformTypeIdentifiers",
+    "modulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/UniformTypeIdentifiers-CG7P32E5E24S.swiftmodule"
+  },
+  {
+    "isFramework" : false,
+    "moduleName" : "XPC",
+    "modulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/XPC-2Y0TJZFFQRUWE.swiftmodule"
+  },
+  {
+    "isFramework" : false,
+    "moduleName" : "_Builtin_float",
+    "modulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/_Builtin_float-3IHOKXL14DIJG.swiftmodule"
+  },
+  {
+    "isFramework" : false,
+    "moduleName" : "_Concurrency",
+    "modulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/_Concurrency-31W618L2L7U8K.swiftmodule"
+  },
+  {
+    "isFramework" : false,
+    "moduleName" : "_DarwinFoundation1",
+    "modulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/_DarwinFoundation1-3MC819RHF0SQ2.swiftmodule"
+  },
+  {
+    "isFramework" : false,
+    "moduleName" : "_DarwinFoundation2",
+    "modulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/_DarwinFoundation2-3FJLT4CEBETOE.swiftmodule"
+  },
+  {
+    "isFramework" : false,
+    "moduleName" : "_DarwinFoundation3",
+    "modulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/_DarwinFoundation3-2AJFF98U1QX6N.swiftmodule"
+  },
+  {
+    "isFramework" : false,
+    "moduleName" : "_StringProcessing",
+    "modulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/_StringProcessing-U7XSPW8SLEK8.swiftmodule"
+  },
+  {
+    "isFramework" : false,
+    "moduleName" : "os",
+    "modulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/os-42II7C34P9D6.swiftmodule"
+  },
+  {
+    "isFramework" : false,
+    "moduleName" : "simd",
+    "modulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/simd-INE4M3GJ7H7E.swiftmodule"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/SDKs\/MacOSX26.5.sdk\/System\/Library\/Frameworks\/Accessibility.framework\/Modules\/module.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/Accessibility-A7KNLIGY09TSWRFM2YJSONJPI.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "Accessibility"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/SDKs\/MacOSX26.5.sdk\/System\/Library\/Frameworks\/AppKit.framework\/Modules\/module.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/AppKit-6KNBW4P559CKAN4HSNWFKRWJ8.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "AppKit"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/SDKs\/MacOSX26.5.sdk\/System\/Library\/Frameworks\/ApplicationServices.framework\/Modules\/module.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/ApplicationServices-JA4LZ74J1E7SEQ9LIVAQ9T6O.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "ApplicationServices"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/SDKs\/MacOSX26.5.sdk\/System\/Library\/Frameworks\/CFNetwork.framework\/Modules\/module.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/CFNetwork-38SPVM2RCDXDPFHB4GKHMQ5B.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "CFNetwork"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/SDKs\/MacOSX26.5.sdk\/usr\/include\/cups.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/CUPS-5ASGZPF8TZPO0HDL13KQHAYHJ.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "CUPS"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/SDKs\/MacOSX26.5.sdk\/System\/Library\/Frameworks\/ColorSync.framework\/Modules\/module.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/ColorSync-DWHMKZGCAW6UMTJXW7NE7A5OO.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "ColorSync"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/SDKs\/MacOSX26.5.sdk\/System\/Library\/Frameworks\/CoreData.framework\/Modules\/module.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/CoreData-CAT7D66HVUA9G3D9NUJNAAWL9.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "CoreData"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/SDKs\/MacOSX26.5.sdk\/System\/Library\/Frameworks\/CoreFoundation.framework\/Modules\/module.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/CoreFoundation-CVOMFBQDC6RE9FEZJRM0NPXJR.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "CoreFoundation"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/SDKs\/MacOSX26.5.sdk\/System\/Library\/Frameworks\/CoreGraphics.framework\/Modules\/module.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/CoreGraphics-1KI4AONK24FQRJZE2D1JQEHBT.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "CoreGraphics"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/SDKs\/MacOSX26.5.sdk\/System\/Library\/Frameworks\/CoreImage.framework\/Modules\/module.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/CoreImage-17B90RY8AG7GM7JRNOAN77KIH.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "CoreImage"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/SDKs\/MacOSX26.5.sdk\/System\/Library\/Frameworks\/CoreServices.framework\/Modules\/module.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/CoreServices-BTQXWGP120EJU2TBBXSN9NEUJ.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "CoreServices"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/SDKs\/MacOSX26.5.sdk\/System\/Library\/Frameworks\/CoreText.framework\/Modules\/module.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/CoreText-77OEIR42KOFR05KM69JPZSKNS.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "CoreText"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/SDKs\/MacOSX26.5.sdk\/System\/Library\/Frameworks\/CoreTransferable.framework\/Modules\/module.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/CoreTransferable-BTMP4IQJIBQ12Q4LOKR441488.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "CoreTransferable"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/SDKs\/MacOSX26.5.sdk\/System\/Library\/Frameworks\/CoreVideo.framework\/Modules\/module.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/CoreVideo-CU47Q6KJGN56803JQZFD3RP2D.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "CoreVideo"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/SDKs\/MacOSX26.5.sdk\/usr\/include\/Darwin.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/Darwin-3LEN5ALLYHAFE60YU25ZEPHYY.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "Darwin"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/SDKs\/MacOSX26.5.sdk\/System\/Library\/Frameworks\/DataDetection.framework\/Modules\/module.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/DataDetection-DSB39GXVPCGJSMPTF4EF27OZU.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "DataDetection"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/SDKs\/MacOSX26.5.sdk\/System\/Library\/Frameworks\/DeveloperToolsSupport.framework\/Modules\/module.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/DeveloperToolsSupport-6MT5M3QKDK1P162U7H2EOGPL9.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "DeveloperToolsSupport"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/SDKs\/MacOSX26.5.sdk\/System\/Library\/Frameworks\/DiskArbitration.framework\/Modules\/module.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/DiskArbitration-63YT0BHV0UY3S44P613BIA3NJ.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "DiskArbitration"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/SDKs\/MacOSX26.5.sdk\/usr\/include\/dispatch.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/Dispatch-DPOKK1QWHPDK41COX5TGP5HCP.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "Dispatch"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/SDKs\/MacOSX26.5.sdk\/System\/Library\/Frameworks\/Foundation.framework\/Modules\/module.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/Foundation-DXT5DUGE1IQJCNQ7KQIB5HA2U.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "Foundation"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/SDKs\/MacOSX26.5.sdk\/System\/Library\/Frameworks\/IOKit.framework\/Modules\/module.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/IOKit-EGDV6G4VQ29LPJDRGY0K031JZ.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "IOKit"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/SDKs\/MacOSX26.5.sdk\/System\/Library\/Frameworks\/IOSurface.framework\/Modules\/module.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/IOSurface-59UU1BND2JSKZNN83A0X54KTA.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "IOSurface"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/SDKs\/MacOSX26.5.sdk\/System\/Library\/Frameworks\/ImageIO.framework\/Modules\/module.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/ImageIO-62TSGLUW2ZSZSL0LJQ15ILNZ8.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "ImageIO"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/SDKs\/MacOSX26.5.sdk\/usr\/include\/DarwinBasic.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/MachO-C8K74SOMGTKIGGYSIX7OQ2PSN.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "MachO"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/SDKs\/MacOSX26.5.sdk\/System\/Library\/Frameworks\/Metal.framework\/Modules\/module.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/Metal-APO3TGYY20SJQH5T8QUUNWGNH.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "Metal"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/SDKs\/MacOSX26.5.sdk\/System\/Library\/Frameworks\/OSLog.framework\/Modules\/module.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/OSLog-C3PSWVPODGWNMA7LOV1B0W2DA.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "OSLog"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/SDKs\/MacOSX26.5.sdk\/usr\/include\/ObjectiveC.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/ObjectiveC-7ELSSGH3SU9XKO6ALK1KMHLU8.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "ObjectiveC"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/SDKs\/MacOSX26.5.sdk\/System\/Library\/Frameworks\/OpenGL.framework\/Modules\/module.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/OpenGL-CV1JXCC67Z7HEBXS3E80H5I56.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "OpenGL"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/SDKs\/MacOSX26.5.sdk\/System\/Library\/Frameworks\/QuartzCore.framework\/Modules\/module.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/QuartzCore-QNHSFGYO56QV4G6P79JNUTRV.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "QuartzCore"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/SDKs\/MacOSX26.5.sdk\/System\/Library\/Frameworks\/Security.framework\/Modules\/module.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/Security-6EOKK6FD739MDYJCO5OVFLIM2.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "Security"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/SDKs\/MacOSX26.5.sdk\/usr\/include\/Spatial\/module.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/Spatial-2DPU8KR7NL12G5X6TUVM4MFR7.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "Spatial"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/SDKs\/MacOSX26.5.sdk\/usr\/lib\/swift\/shims\/module.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/SwiftShims-4HBCKP9HAO8LF7OUH4L1FRKFH.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "SwiftShims"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/SDKs\/MacOSX26.5.sdk\/System\/Library\/Frameworks\/SwiftUI.framework\/Modules\/module.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/SwiftUI-BAM1Q1PYS4UQ2AF40M2PDL7WO.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "SwiftUI"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/SDKs\/MacOSX26.5.sdk\/System\/Library\/Frameworks\/SwiftUICore.framework\/Modules\/module.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/SwiftUICore-8DJWTQ7S21CVFR07EJVPID3HC.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "SwiftUICore"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/SDKs\/MacOSX26.5.sdk\/System\/Library\/Frameworks\/Symbols.framework\/Modules\/module.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/Symbols-6OOI9UGTHX5XQNNW2FQXBB1N3.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "Symbols"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/SDKs\/MacOSX26.5.sdk\/System\/Library\/Frameworks\/UniformTypeIdentifiers.framework\/Modules\/module.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/UniformTypeIdentifiers-2EEOL0M78JVMUB9LHIGTEL7AS.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "UniformTypeIdentifiers"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/SDKs\/MacOSX26.5.sdk\/usr\/include\/xpc.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/XPC-AMGTG8PF0OYCBMXXTQ3Q7EE97.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "XPC"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/SDKs\/MacOSX26.5.sdk\/usr\/include\/DarwinFoundation1.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/_AvailabilityInternal-5335MKZSRW1ETDUIRKGAZH93J.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "_AvailabilityInternal"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/usr\/lib\/clang\/21\/include\/module.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/_Builtin_float-5BK33XDIR761JZUG4LN3010S7.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "_Builtin_float"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/usr\/lib\/clang\/21\/include\/module.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/_Builtin_intrinsics-3X7YR51F43E2LJYI0T1WZSBCX.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "_Builtin_intrinsics"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/usr\/lib\/clang\/21\/include\/module.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/_Builtin_inttypes-57WTX0PEMZ5ETWVN2434BXZDD.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "_Builtin_inttypes"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/usr\/lib\/clang\/21\/include\/module.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/_Builtin_limits-DU8NJ95RA1OT0J9321WZKNSBE.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "_Builtin_limits"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/usr\/lib\/clang\/21\/include\/module.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/_Builtin_stdarg-E697Y0SDB34UVYPKHKPQF0DWO.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "_Builtin_stdarg"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/usr\/lib\/clang\/21\/include\/module.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/_Builtin_stdatomic-9716JBCGEFFQ6CPQLTW0YCIS0.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "_Builtin_stdatomic"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/usr\/lib\/clang\/21\/include\/module.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/_Builtin_stdbool-B0CJ2SBPRQYNGH8HGE78U7H2N.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "_Builtin_stdbool"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/usr\/lib\/clang\/21\/include\/module.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/_Builtin_stddef-37P86ZT8MPAWDTD20XYHQQWK6.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "_Builtin_stddef"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/usr\/lib\/clang\/21\/include\/module.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/_Builtin_stdint-2FQAMGH6NFR52HQDBKD3TPY08.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "_Builtin_stdint"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/usr\/lib\/clang\/21\/include\/module.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/_Builtin_tgmath-6E7OOECMFIDR6XAV1IG2B0C7L.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "_Builtin_tgmath"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/SDKs\/MacOSX26.5.sdk\/usr\/include\/DarwinFoundation1.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/_DarwinFoundation1-2NFAVAMTA83HTO4GXM6G0Y3E5.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "_DarwinFoundation1"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/SDKs\/MacOSX26.5.sdk\/usr\/include\/DarwinFoundation2.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/_DarwinFoundation2-68DNVNGYGE5Y7VQD3YTX4PKFZ.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "_DarwinFoundation2"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/SDKs\/MacOSX26.5.sdk\/usr\/include\/DarwinFoundation3.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/_DarwinFoundation3-C4SFYCT7RD1RZK14945U2JOJK.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "_DarwinFoundation3"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/SDKs\/MacOSX26.5.sdk\/usr\/lib\/swift\/shims\/module.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/_SwiftConcurrencyShims-E7MLRRIQ3WLGF7OJS3C935QNU.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "_SwiftConcurrencyShims"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/SDKs\/MacOSX26.5.sdk\/usr\/include\/launch.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/launch-AHY7W6E2RTTWEDD1HFE4VTNNR.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "launch"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/SDKs\/MacOSX26.5.sdk\/usr\/include\/libDER\/module.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/libDER-CCV8E9FQF6CEOM57XC1PW1DMZ.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "libDER"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/SDKs\/MacOSX26.5.sdk\/usr\/include\/libkern.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/libkern-DR3293M102EMXBWMZ0OXR58DD.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "libkern"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/SDKs\/MacOSX26.5.sdk\/usr\/include\/os.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/os-9RBDBJHIXHLLFKQENAVN8538.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "os"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/SDKs\/MacOSX26.5.sdk\/usr\/include\/os.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/os_object-F4FU76P4YCF1GP1IHMS05YBYA.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "os_object"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/SDKs\/MacOSX26.5.sdk\/usr\/include\/os.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/os_workgroup-DAM6S3VF4P35NKOSJ2EXJRGDF.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "os_workgroup"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/usr\/lib\/clang\/21\/include\/module.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/ptrauth-82JYK1QJS19HWAOIWBSRMM0IQ.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "ptrauth"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/usr\/lib\/clang\/21\/include\/module.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/ptrcheck-BLIS8BNY8UY3G2YOSXE37GKJA.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "ptrcheck"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/SDKs\/MacOSX26.5.sdk\/usr\/include\/simd\/module.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/simd-7TYFJXDQMM3XAKOSVLXWENQRN.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "simd"
+  },
+  {
+    "clangModuleMapPath" : "\/Library\/Developer\/CommandLineTools\/SDKs\/MacOSX26.5.sdk\/usr\/include\/DarwinFoundation2.modulemap",
+    "clangModulePath" : "\/Users\/vrajsukhia\/Downloads\/ui for local llm\/.build\/out\/SDKExplicitPrecompiledModules\/sys_types-C4FXHQFOLOXFYNQU8CUV8F7NL.pcm",
+    "isBridgingHeaderDependency" : false,
+    "isFramework" : false,
+    "moduleName" : "sys_types"
+  }
+]

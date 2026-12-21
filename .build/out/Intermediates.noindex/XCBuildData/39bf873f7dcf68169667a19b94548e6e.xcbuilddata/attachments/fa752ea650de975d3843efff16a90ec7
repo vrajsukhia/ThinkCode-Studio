@@ -1,0 +1,116 @@
+{
+  "" : {
+    "const-values" : "/Users/vrajsukhia/Downloads/ui for local llm/.build/out/Intermediates.noindex/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/ThinkCodeStudio-primary.swiftconstvalues",
+    "dependencies" : "/Users/vrajsukhia/Downloads/ui for local llm/.build/out/Intermediates.noindex/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/ThinkCodeStudio-primary.d",
+    "diagnostics" : "/Users/vrajsukhia/Downloads/ui for local llm/.build/out/Intermediates.noindex/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/ThinkCodeStudio-primary.dia",
+    "emit-module-dependencies" : "/Users/vrajsukhia/Downloads/ui for local llm/.build/out/Intermediates.noindex/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/ThinkCodeStudio-primary-emit-module.d",
+    "emit-module-diagnostics" : "/Users/vrajsukhia/Downloads/ui for local llm/.build/out/Intermediates.noindex/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/ThinkCodeStudio-primary-emit-module.dia",
+    "pch" : "/Users/vrajsukhia/Downloads/ui for local llm/.build/out/Intermediates.noindex/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/ThinkCodeStudio-primary-Bridging-header.pch",
+    "swift-dependencies" : "/Users/vrajsukhia/Downloads/ui for local llm/.build/out/Intermediates.noindex/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/ThinkCodeStudio-primary.swiftdeps"
+  },
+  "/Users/vrajsukhia/Downloads/ui for local llm/Sources/ThinkCodeStudio/Models/AppMode.swift" : {
+    "index-unit-output-path" : "/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/AppMode.o",
+    "llvm-bc" : "/Users/vrajsukhia/Downloads/ui for local llm/.build/out/Intermediates.noindex/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/AppMode.bc",
+    "object" : "/Users/vrajsukhia/Downloads/ui for local llm/.build/out/Intermediates.noindex/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/AppMode.o"
+  },
+  "/Users/vrajsukhia/Downloads/ui for local llm/Sources/ThinkCodeStudio/Models/ChatMessage.swift" : {
+    "index-unit-output-path" : "/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/ChatMessage.o",
+    "llvm-bc" : "/Users/vrajsukhia/Downloads/ui for local llm/.build/out/Intermediates.noindex/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/ChatMessage.bc",
+    "object" : "/Users/vrajsukhia/Downloads/ui for local llm/.build/out/Intermediates.noindex/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/ChatMessage.o"
+  },
+  "/Users/vrajsukhia/Downloads/ui for local llm/Sources/ThinkCodeStudio/Models/FileTreeNode.swift" : {
+    "index-unit-output-path" : "/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/FileTreeNode.o",
+    "llvm-bc" : "/Users/vrajsukhia/Downloads/ui for local llm/.build/out/Intermediates.noindex/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/FileTreeNode.bc",
+    "object" : "/Users/vrajsukhia/Downloads/ui for local llm/.build/out/Intermediates.noindex/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/FileTreeNode.o"
+  },
+  "/Users/vrajsukhia/Downloads/ui for local llm/Sources/ThinkCodeStudio/Models/LLMProvider.swift" : {
+    "index-unit-output-path" : "/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/LLMProvider.o",
+    "llvm-bc" : "/Users/vrajsukhia/Downloads/ui for local llm/.build/out/Intermediates.noindex/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/LLMProvider.bc",
+    "object" : "/Users/vrajsukhia/Downloads/ui for local llm/.build/out/Intermediates.noindex/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/LLMProvider.o"
+  },
+  "/Users/vrajsukhia/Downloads/ui for local llm/Sources/ThinkCodeStudio/Services/BookmarkService.swift" : {
+    "index-unit-output-path" : "/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/BookmarkService.o",
+    "llvm-bc" : "/Users/vrajsukhia/Downloads/ui for local llm/.build/out/Intermediates.noindex/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/BookmarkService.bc",
+    "object" : "/Users/vrajsukhia/Downloads/ui for local llm/.build/out/Intermediates.noindex/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/BookmarkService.o"
+  },
+  "/Users/vrajsukhia/Downloads/ui for local llm/Sources/ThinkCodeStudio/Services/DiffEngine.swift" : {
+    "index-unit-output-path" : "/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/DiffEngine.o",
+    "llvm-bc" : "/Users/vrajsukhia/Downloads/ui for local llm/.build/out/Intermediates.noindex/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/DiffEngine.bc",
+    "object" : "/Users/vrajsukhia/Downloads/ui for local llm/.build/out/Intermediates.noindex/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/DiffEngine.o"
+  },
+  "/Users/vrajsukhia/Downloads/ui for local llm/Sources/ThinkCodeStudio/Services/FileSystemService.swift" : {
+    "index-unit-output-path" : "/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/FileSystemService.o",
+    "llvm-bc" : "/Users/vrajsukhia/Downloads/ui for local llm/.build/out/Intermediates.noindex/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/FileSystemService.bc",
+    "object" : "/Users/vrajsukhia/Downloads/ui for local llm/.build/out/Intermediates.noindex/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/FileSystemService.o"
+  },
+  "/Users/vrajsukhia/Downloads/ui for local llm/Sources/ThinkCodeStudio/Services/KeychainService.swift" : {
+    "index-unit-output-path" : "/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/KeychainService.o",
+    "llvm-bc" : "/Users/vrajsukhia/Downloads/ui for local llm/.build/out/Intermediates.noindex/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/KeychainService.bc",
+    "object" : "/Users/vrajsukhia/Downloads/ui for local llm/.build/out/Intermediates.noindex/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/KeychainService.o"
+  },
+  "/Users/vrajsukhia/Downloads/ui for local llm/Sources/ThinkCodeStudio/Services/LLMClient.swift" : {
+    "index-unit-output-path" : "/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/LLMClient.o",
+    "llvm-bc" : "/Users/vrajsukhia/Downloads/ui for local llm/.build/out/Intermediates.noindex/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/LLMClient.bc",
+    "object" : "/Users/vrajsukhia/Downloads/ui for local llm/.build/out/Intermediates.noindex/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/LLMClient.o"
+  },
+  "/Users/vrajsukhia/Downloads/ui for local llm/Sources/ThinkCodeStudio/Services/PTYTerminalSession.swift" : {
+    "index-unit-output-path" : "/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/PTYTerminalSession.o",
+    "llvm-bc" : "/Users/vrajsukhia/Downloads/ui for local llm/.build/out/Intermediates.noindex/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/PTYTerminalSession.bc",
+    "object" : "/Users/vrajsukhia/Downloads/ui for local llm/.build/out/Intermediates.noindex/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/PTYTerminalSession.o"
+  },
+  "/Users/vrajsukhia/Downloads/ui for local llm/Sources/ThinkCodeStudio/Services/SyntaxHighlighter.swift" : {
+    "index-unit-output-path" : "/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/SyntaxHighlighter.o",
+    "llvm-bc" : "/Users/vrajsukhia/Downloads/ui for local llm/.build/out/Intermediates.noindex/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/SyntaxHighlighter.bc",
+    "object" : "/Users/vrajsukhia/Downloads/ui for local llm/.build/out/Intermediates.noindex/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/SyntaxHighlighter.o"
+  },
+  "/Users/vrajsukhia/Downloads/ui for local llm/Sources/ThinkCodeStudio/ThinkCodeStudioApp.swift" : {
+    "index-unit-output-path" : "/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/ThinkCodeStudioApp.o",
+    "llvm-bc" : "/Users/vrajsukhia/Downloads/ui for local llm/.build/out/Intermediates.noindex/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/ThinkCodeStudioApp.bc",
+    "object" : "/Users/vrajsukhia/Downloads/ui for local llm/.build/out/Intermediates.noindex/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/ThinkCodeStudioApp.o"
+  },
+  "/Users/vrajsukhia/Downloads/ui for local llm/Sources/ThinkCodeStudio/ViewModels/WorkspaceViewModel.swift" : {
+    "index-unit-output-path" : "/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/WorkspaceViewModel.o",
+    "llvm-bc" : "/Users/vrajsukhia/Downloads/ui for local llm/.build/out/Intermediates.noindex/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/WorkspaceViewModel.bc",
+    "object" : "/Users/vrajsukhia/Downloads/ui for local llm/.build/out/Intermediates.noindex/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/WorkspaceViewModel.o"
+  },
+  "/Users/vrajsukhia/Downloads/ui for local llm/Sources/ThinkCodeStudio/Views/ChatStreamView.swift" : {
+    "index-unit-output-path" : "/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/ChatStreamView.o",
+    "llvm-bc" : "/Users/vrajsukhia/Downloads/ui for local llm/.build/out/Intermediates.noindex/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/ChatStreamView.bc",
+    "object" : "/Users/vrajsukhia/Downloads/ui for local llm/.build/out/Intermediates.noindex/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/ChatStreamView.o"
+  },
+  "/Users/vrajsukhia/Downloads/ui for local llm/Sources/ThinkCodeStudio/Views/CodeEditorView.swift" : {
+    "index-unit-output-path" : "/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/CodeEditorView.o",
+    "llvm-bc" : "/Users/vrajsukhia/Downloads/ui for local llm/.build/out/Intermediates.noindex/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/CodeEditorView.bc",
+    "object" : "/Users/vrajsukhia/Downloads/ui for local llm/.build/out/Intermediates.noindex/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/CodeEditorView.o"
+  },
+  "/Users/vrajsukhia/Downloads/ui for local llm/Sources/ThinkCodeStudio/Views/ContentView.swift" : {
+    "index-unit-output-path" : "/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/ContentView.o",
+    "llvm-bc" : "/Users/vrajsukhia/Downloads/ui for local llm/.build/out/Intermediates.noindex/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/ContentView.bc",
+    "object" : "/Users/vrajsukhia/Downloads/ui for local llm/.build/out/Intermediates.noindex/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/ContentView.o"
+  },
+  "/Users/vrajsukhia/Downloads/ui for local llm/Sources/ThinkCodeStudio/Views/DiffViewerView.swift" : {
+    "index-unit-output-path" : "/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/DiffViewerView.o",
+    "llvm-bc" : "/Users/vrajsukhia/Downloads/ui for local llm/.build/out/Intermediates.noindex/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/DiffViewerView.bc",
+    "object" : "/Users/vrajsukhia/Downloads/ui for local llm/.build/out/Intermediates.noindex/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/DiffViewerView.o"
+  },
+  "/Users/vrajsukhia/Downloads/ui for local llm/Sources/ThinkCodeStudio/Views/FileExplorerView.swift" : {
+    "index-unit-output-path" : "/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/FileExplorerView.o",
+    "llvm-bc" : "/Users/vrajsukhia/Downloads/ui for local llm/.build/out/Intermediates.noindex/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/FileExplorerView.bc",
+    "object" : "/Users/vrajsukhia/Downloads/ui for local llm/.build/out/Intermediates.noindex/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/FileExplorerView.o"
+  },
+  "/Users/vrajsukhia/Downloads/ui for local llm/Sources/ThinkCodeStudio/Views/MarkdownMessageView.swift" : {
+    "index-unit-output-path" : "/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/MarkdownMessageView.o",
+    "llvm-bc" : "/Users/vrajsukhia/Downloads/ui for local llm/.build/out/Intermediates.noindex/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/MarkdownMessageView.bc",
+    "object" : "/Users/vrajsukhia/Downloads/ui for local llm/.build/out/Intermediates.noindex/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/MarkdownMessageView.o"
+  },
+  "/Users/vrajsukhia/Downloads/ui for local llm/Sources/ThinkCodeStudio/Views/ProviderSettingsView.swift" : {
+    "index-unit-output-path" : "/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/ProviderSettingsView.o",
+    "llvm-bc" : "/Users/vrajsukhia/Downloads/ui for local llm/.build/out/Intermediates.noindex/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/ProviderSettingsView.bc",
+    "object" : "/Users/vrajsukhia/Downloads/ui for local llm/.build/out/Intermediates.noindex/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/ProviderSettingsView.o"
+  },
+  "/Users/vrajsukhia/Downloads/ui for local llm/Sources/ThinkCodeStudio/Views/TerminalDrawerView.swift" : {
+    "index-unit-output-path" : "/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/TerminalDrawerView.o",
+    "llvm-bc" : "/Users/vrajsukhia/Downloads/ui for local llm/.build/out/Intermediates.noindex/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/TerminalDrawerView.bc",
+    "object" : "/Users/vrajsukhia/Downloads/ui for local llm/.build/out/Intermediates.noindex/ThinkCodeStudio.build/Release/ThinkCodeStudio-p.build/Objects-normal/arm64/TerminalDrawerView.o"
+  }
+}

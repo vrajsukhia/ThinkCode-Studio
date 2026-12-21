@@ -1,0 +1,178 @@
+import Foundation
+
+enum MessageRole: String, Codable {
+    case system
+    case user
+    case assistant
+}
+
+struct AttachedFileContext: Identifiable, Hashable, Codable {
+    var id: String { relativePath }
+    let relativePath: String
+    let absolutePath: String
+    let content: String
+    let lineCount: Int
+
+    var fileName: String {
+        URL(fileURLWithPath: relativePath).lastPathComponent
+    }
+}
+
+enum ActionStatus: String, Codable, Equatable {
+    case pending
+    case accepted
+    case rejected
+    case executed
+    case failed
+}
+
+enum ActionKind: String, Codable, Equatable {
+    case readFile
+    case editFile
+    case createFile
+    case runCommand
+}
+
+struct ProposedAction: Identifiable, Equatable {
+    let id: UUID
+    let kind: ActionKind
+    var status: ActionStatus
+    let title: String
+    let path: String?
+    let explanation: String?
+    let originalContent: String?
+    let proposedContent: String?
+    let command: String?
+    var resultSummary: String?
+
+    var isNewFile: Bool {
+        kind == .createFile || (kind == .editFile && (originalContent == nil || originalContent!.isEmpty))
+    }
+
+    var diffStats: (added: Int, removed: Int) {
+        guard let proposed = proposedContent else { return (0, 0) }
+        let diff = DiffEngine.computeDiff(original: originalContent ?? "", modified: proposed)
+        return (diff.addedCount, diff.removedCount)
+    }
+
+    init(
+        id: UUID = UUID(),
+        kind: ActionKind,
+        status: ActionStatus = .pending,
+        title: String,
+        path: String? = nil,
+        explanation: String? = nil,
+        originalContent: String? = nil,
+        proposedContent: String? = nil,
+        command: String? = nil,
+        resultSummary: String? = nil
+    ) {
+        self.id = id
+        self.kind = kind
+        self.status = status
+        self.title = title
+        self.path = path
+        self.explanation = explanation
+        self.originalContent = originalContent
+        self.proposedContent = proposedContent
+        self.command = command
+        self.resultSummary = resultSummary
+    }
+}
+
+struct ChatMessage: Identifiable, Equatable {
+    let id: UUID
+    let role: MessageRole
+    var content: String
+    var thinkingContent: String
+    var isThinkingExpanded: Bool
+    var isStreaming: Bool
+    var isCurrentlyThinking: Bool
+    var thinkingStartedAt: Date?
+    var thinkingDuration: TimeInterval?
+    var attachedFiles: [AttachedFileContext]
+    var actions: [ProposedAction]
+    var errorMessage: String?
+    let createdAt: Date
+    var modelLabel: String?
+    var modeUsed: WorkspaceMode?
+
+    init(
+        id: UUID = UUID(),
+        role: MessageRole,
+        content: String = "",
+        thinkingContent: String = "",
+        isThinkingExpanded: Bool = false,
+        isStreaming: Bool = false,
+        isCurrentlyThinking: Bool = false,
+        thinkingStartedAt: Date? = nil,
+        thinkingDuration: TimeInterval? = nil,
+        attachedFiles: [AttachedFileContext] = [],
+        actions: [ProposedAction] = [],
+        errorMessage: String? = nil,
+        createdAt: Date = Date(),
+        modelLabel: String? = nil,
+        modeUsed: WorkspaceMode? = nil
+    ) {
+        self.id = id
+        self.role = role
+        self.content = content
+        self.thinkingContent = thinkingContent
+        self.isThinkingExpanded = isThinkingExpanded
+        self.isStreaming = isStreaming
+        self.isCurrentlyThinking = isCurrentlyThinking
+        self.thinkingStartedAt = thinkingStartedAt
+        self.thinkingDuration = thinkingDuration
+        self.attachedFiles = attachedFiles
+        self.actions = actions
+        self.errorMessage = errorMessage
+        self.createdAt = createdAt
+        self.modelLabel = modelLabel
+        self.modeUsed = modeUsed
+    }
+
+    var formattedThinkingDuration: String? {
+        guard let d = thinkingDuration else { return nil }
+        if d < 1.0 {
+            return String(format: "%.1fs", d)
+        } else if d < 60.0 {
+            return String(format: "%.1fs", d)
+        } else {
+            let mins = Int(d) / 60
+            let secs = Int(d) % 60
+            return "\(mins)m \(secs)s"
+        }
+    }
+}
+
+enum DiffLineKind: Equatable {
+    case context
+    case added
+    case removed
+    case spacer
+}
+
+struct DiffLine: Identifiable, Equatable {
+    let id = UUID()
+    let kind: DiffLineKind
+    let leftLineNumber: Int?
+    let rightLineNumber: Int?
+    let text: String
+}
+
+struct DiffSideBySideRow: Identifiable, Equatable {
+    let id = UUID()
+    let leftLineNumber: Int?
+    let leftText: String
+    let leftKind: DiffLineKind
+    let rightLineNumber: Int?
+    let rightText: String
+    let rightKind: DiffLineKind
+}
+
+struct DiffResult: Equatable {
+    let unifiedLines: [DiffLine]
+    let sideBySideRows: [DiffSideBySideRow]
+    let addedCount: Int
+    let removedCount: Int
+}

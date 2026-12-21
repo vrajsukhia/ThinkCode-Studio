@@ -1,0 +1,649 @@
+import SwiftUI
+
+struct ChatStreamView: View {
+    @ObservedObject var vm: WorkspaceViewModel
+    @State private var isComposerFocused = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            chatHeader
+            Divider()
+
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 14) {
+                        ForEach(vm.messages) { message in
+                            MessageBubbleRow(message: message, vm: vm)
+                                .id(message.id)
+                        }
+                        Color.clear.frame(height: 6).id("chat-bottom")
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 14)
+                }
+                .onChange(of: vm.messages.count) { _, _ in
+                    withAnimation(.easeOut(duration: 0.2)) {
+                        proxy.scrollTo("chat-bottom", anchor: .bottom)
+                    }
+                }
+                .onChange(of: vm.messages.last?.content) { _, _ in
+                    if vm.isGenerating {
+                        proxy.scrollTo("chat-bottom", anchor: .bottom)
+                    }
+                }
+                .onChange(of: vm.messages.last?.thinkingContent) { _, _ in
+                    if vm.isGenerating {
+                        proxy.scrollTo("chat-bottom", anchor: .bottom)
+                    }
+                }
+            }
+
+            Divider()
+
+            if vm.showMentionPopover && !vm.mentionCandidates.isEmpty {
+                mentionAutocompleteBar
+                Divider()
+            }
+
+            composerArea
+        }
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    private var chatHeader: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 5) {
+                Image(systemName: vm.mode.icon)
+                    .font(.system(size: 11, weight: .semibold))
+                Text(vm.mode.title)
+                    .font(.system(size: 11.5, weight: .semibold))
+            }
+            .foregroundStyle(vm.mode == .think ? Color.purple : Color.accentColor)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(
+                Capsule().fill((vm.mode == .think ? Color.purple : Color.accentColor).opacity(0.12))
+            )
+
+            Text(vm.mode == .think ? "Read-only planning" : "Diffs & commands require approval")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+
+            Spacer()
+
+            if vm.selectedProvider.isOfflineLocal {
+                HStack(spacing: 4) {
+                    Circle().fill(Color.green).frame(width: 6, height: 6)
+                    Text("Offline")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.trailing, 4)
+            }
+
+            Button {
+                vm.clearChat()
+            } label: {
+                Image(systemName: "square.and.pencil")
+                    .font(.system(size: 12))
+            }
+            .buttonStyle(.borderless)
+            .help("New Conversation")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+    }
+
+    private var mentionAutocompleteBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                Image(systemName: "at")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, 4)
+
+                ForEach(vm.mentionCandidates) { file in
+                    Button {
+                        vm.insertMention(for: file)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: file.systemIcon)
+                                .font(.system(size: 10))
+                            Text(file.name)
+                                .font(.system(size: 11, weight: .medium))
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(RoundedRectangle(cornerRadius: 6).fill(Color.accentColor.opacity(0.12)))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+        }
+        .background(Color(nsColor: .controlBackgroundColor))
+    }
+
+    private var composerArea: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !vm.attachedFiles.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(vm.attachedFiles) { file in
+                            HStack(spacing: 5) {
+                                Image(systemName: "doc.text.fill")
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(Color.accentColor)
+                                Text("@\(file.fileName)")
+                                    .font(.system(size: 11, weight: .medium))
+                                Text("(\(file.lineCount)L)")
+                                    .font(.system(size: 9.5))
+                                    .foregroundStyle(.secondary)
+                                Button {
+                                    vm.removeAttachedFile(file)
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 8.5, weight: .bold))
+                                        .foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.borderless)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Capsule().fill(Color.accentColor.opacity(0.12)))
+                        }
+                    }
+                }
+            }
+
+            HStack(alignment: .bottom, spacing: 8) {
+                Menu {
+                    if vm.flatFiles.isEmpty {
+                        Text("Open a project folder to attach files")
+                    } else {
+                        if let active = vm.activeDocument {
+                            Button {
+                                vm.attachFile(at: active.url)
+                            } label: {
+                                Label("Current File: \(active.fileName)", systemImage: "doc.text")
+                            }
+                            Divider()
+                        }
+                        ForEach(vm.flatFiles.prefix(25)) { node in
+                            Button {
+                                vm.attachFile(from: node)
+                            } label: {
+                                Label(node.relativePath(from: vm.projectURL), systemImage: node.systemIcon)
+                            }
+                        }
+                    }
+                } label: {
+                    Image(systemName: "plus.circle.fill")
+                        .font(.system(size: 19))
+                        .foregroundStyle(.secondary)
+                }
+                .menuStyle(.borderlessButton)
+                .frame(width: 24)
+                .help("Attach file context (@filename)")
+                .padding(.bottom, 6)
+
+                ZStack(alignment: .topLeading) {
+                    if vm.draftPrompt.isEmpty {
+                        Text(vm.mode == .think
+                             ? "Ask to plan, architect, or debug… (@ to attach file)"
+                             : "Describe a change, feature, or command… (@ to attach file)")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.tertiary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 7)
+                            .allowsHitTesting(false)
+                    }
+
+                    TextEditor(text: $vm.draftPrompt)
+                        .font(.system(size: 13))
+                        .scrollContentBackground(.hidden)
+                        .frame(minHeight: 36, maxHeight: 120)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .onChange(of: vm.draftPrompt) { _, val in
+                            vm.handleDraftChanged(val)
+                        }
+                }
+
+                if vm.isGenerating {
+                    Button {
+                        vm.stopGeneration()
+                    } label: {
+                        Image(systemName: "stop.circle.fill")
+                            .font(.system(size: 24))
+                            .foregroundStyle(Color.red)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Stop Generating")
+                    .padding(.bottom, 4)
+                } else {
+                    Button {
+                        vm.sendUserMessage()
+                    } label: {
+                        Image(systemName: "arrow.up.circle.fill")
+                            .font(.system(size: 24))
+                            .foregroundStyle(
+                                vm.draftPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                    ? Color.secondary.opacity(0.45)
+                                    : Color.accentColor
+                            )
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(vm.draftPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .help("Send Message (⌘↩)")
+                    .padding(.bottom, 4)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 12)
+                    .fill(Color(nsColor: .textBackgroundColor))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12)
+                    .stroke(Color.primary.opacity(0.12), lineWidth: 1)
+            )
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.55))
+    }
+}
+
+private struct MessageBubbleRow: View {
+    let message: ChatMessage
+    @ObservedObject var vm: WorkspaceViewModel
+
+    var body: some View {
+        if message.role == .user {
+            userMessageView
+        } else {
+            assistantMessageView
+        }
+    }
+
+    private var userMessageView: some View {
+        HStack {
+            Spacer(minLength: 48)
+            VStack(alignment: .trailing, spacing: 6) {
+                if !message.attachedFiles.isEmpty {
+                    HStack(spacing: 4) {
+                        ForEach(message.attachedFiles) { file in
+                            Label("@\(file.fileName)", systemImage: "doc.text")
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Capsule().fill(Color.primary.opacity(0.06)))
+                        }
+                    }
+                }
+
+                Text(message.content)
+                    .font(.system(size: 13))
+                    .lineSpacing(3)
+                    .textSelection(.enabled)
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 9)
+                    .foregroundStyle(.white)
+                    .background(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(Color.accentColor)
+                    )
+            }
+        }
+    }
+
+    private var assistantMessageView: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(message.modeUsed == .think ? Color.purple : Color.accentColor)
+                Text(message.modelLabel ?? "Assistant")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+
+                if message.isStreaming && !message.isCurrentlyThinking {
+                    ProgressView()
+                        .controlSize(.mini)
+                }
+
+                Spacer()
+
+                if let mode = message.modeUsed {
+                    Text(mode.shortTitle.uppercased())
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(mode == .think ? Color.purple : Color.accentColor)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(Capsule().fill((mode == .think ? Color.purple : Color.accentColor).opacity(0.12)))
+                }
+            }
+
+            if !message.thinkingContent.isEmpty || message.isCurrentlyThinking {
+                ThinkingLogicCard(message: message) {
+                    vm.toggleThinkingExpanded(messageID: message.id)
+                }
+            }
+
+            if !message.content.isEmpty {
+                MarkdownMessageView(text: message.content)
+            } else if message.isStreaming && !message.isCurrentlyThinking && message.errorMessage == nil {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text("Generating response…")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            if !message.actions.isEmpty {
+                VStack(spacing: 8) {
+                    ForEach(message.actions) { action in
+                        ActionPermissionCard(action: action, vm: vm)
+                    }
+                }
+                .padding(.top, 2)
+            }
+
+            if let error = message.errorMessage {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Connection / Model Error")
+                            .font(.system(size: 12, weight: .semibold))
+                        Text(error)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                    }
+                    Spacer()
+                }
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 9).fill(Color.orange.opacity(0.10)))
+                .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.orange.opacity(0.30), lineWidth: 1))
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color(nsColor: .controlBackgroundColor).opacity(0.65))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Color.primary.opacity(0.07), lineWidth: 1)
+        )
+    }
+}
+
+private struct ThinkingLogicCard: View {
+    let message: ChatMessage
+    let onToggle: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button(action: onToggle) {
+                HStack(spacing: 7) {
+                    if message.isCurrentlyThinking {
+                        ProgressView()
+                            .controlSize(.mini)
+                    } else {
+                        Image(systemName: "brain.head.profile")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(Color.purple)
+                    }
+
+                    Text(headerTitle)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(message.isCurrentlyThinking ? Color.purple : .secondary)
+
+                    Spacer()
+
+                    Image(systemName: message.isThinkingExpanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if message.isThinkingExpanded {
+                Divider().opacity(0.6)
+                ScrollView {
+                    Text(message.thinkingContent.trimmingCharacters(in: .whitespacesAndNewlines))
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineSpacing(3)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .textSelection(.enabled)
+                        .padding(10)
+                }
+                .frame(maxHeight: 220)
+            }
+        }
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(Color.purple.opacity(0.06))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .stroke(Color.purple.opacity(0.22), lineWidth: 1)
+        )
+    }
+
+    private var headerTitle: String {
+        if message.isCurrentlyThinking {
+            if let elapsed = message.formattedThinkingDuration {
+                return "Thinking logic… \(elapsed)"
+            }
+            return "Thinking logic…"
+        }
+        if let duration = message.formattedThinkingDuration {
+            return "Thought for \(duration)"
+        }
+        return "Thinking logic"
+    }
+}
+
+private struct ActionPermissionCard: View {
+    let action: ProposedAction
+    @ObservedObject var vm: WorkspaceViewModel
+
+    var body: some View {
+        switch action.kind {
+        case .readFile:
+            readFileCard
+        case .editFile, .createFile:
+            fileChangeCard
+        case .runCommand:
+            commandCard
+        }
+    }
+
+    private var readFileCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: "eye.fill")
+                    .foregroundStyle(Color.accentColor)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(action.path ?? "Project File")
+                        .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                    Text(action.explanation ?? "AI wants to read this file for context.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                if action.status != .pending {
+                    actionStatusBadge(action.status, summary: action.resultSummary)
+                }
+            }
+
+            if action.status == .pending {
+                HStack(spacing: 10) {
+                    Toggle("Auto-allow reads in this project", isOn: Binding(
+                        get: { vm.autoAllowReadsInProject },
+                        set: { vm.setAutoAllowReads($0) }
+                    ))
+                    .toggleStyle(.checkbox)
+                    .controlSize(.small)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+
+                    Spacer()
+
+                    Button("Deny") {
+                        vm.rejectAction(actionID: action.id)
+                    }
+                    .controlSize(.small)
+
+                    Button {
+                        vm.approveReadFile(actionID: action.id)
+                    } label: {
+                        Label("Allow Read File", systemImage: "checkmark")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                }
+            }
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 9).fill(Color.accentColor.opacity(0.06)))
+        .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.accentColor.opacity(0.24), lineWidth: 1))
+    }
+
+    private var fileChangeCard: some View {
+        let stats = action.diffStats
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: action.isNewFile ? "doc.badge.plus" : "square.and.pencil")
+                    .foregroundStyle(action.isNewFile ? Color.green : Color.orange)
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 6) {
+                        Text(action.path ?? action.title)
+                            .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                        Text("+\(stats.added)")
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.green)
+                        Text("-\(stats.removed)")
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.red)
+                    }
+                    if let exp = action.explanation, !exp.isEmpty {
+                        Text(exp)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                if action.status != .pending {
+                    actionStatusBadge(action.status, summary: action.resultSummary)
+                }
+            }
+
+            HStack(spacing: 8) {
+                Button {
+                    vm.reviewDiff(actionID: action.id)
+                } label: {
+                    Label("Review Diff", systemImage: "arrow.left.arrow.right")
+                }
+                .controlSize(.small)
+
+                Spacer()
+
+                if action.status == .pending {
+                    Button("Reject") {
+                        vm.rejectAction(actionID: action.id)
+                    }
+                    .controlSize(.small)
+
+                    Button {
+                        vm.acceptFileChange(actionID: action.id)
+                    } label: {
+                        Label("Accept & Save", systemImage: "checkmark.circle.fill")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.green)
+                    .controlSize(.small)
+                }
+            }
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 9).fill(Color.orange.opacity(0.06)))
+        .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.orange.opacity(0.28), lineWidth: 1))
+    }
+
+    private var commandCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 7) {
+                Image(systemName: "apple.terminal.fill")
+                    .foregroundStyle(Color.primary.opacity(0.8))
+                Text(action.explanation ?? "Proposed Terminal Command")
+                    .font(.system(size: 11.5, weight: .semibold))
+                Spacer()
+                if action.status != .pending {
+                    actionStatusBadge(action.status, summary: action.resultSummary)
+                }
+            }
+
+            Text(action.command ?? "")
+                .font(.system(size: 12, design: .monospaced))
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(RoundedRectangle(cornerRadius: 6).fill(Color.black.opacity(0.25)))
+
+            if action.status == .pending {
+                HStack(spacing: 8) {
+                    Spacer()
+                    Button("Dismiss") {
+                        vm.rejectAction(actionID: action.id)
+                    }
+                    .controlSize(.small)
+
+                    Button {
+                        vm.runProposedCommand(actionID: action.id)
+                    } label: {
+                        Label("Run in Terminal", systemImage: "play.fill")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                }
+            }
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 9).fill(Color.primary.opacity(0.045)))
+        .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.primary.opacity(0.14), lineWidth: 1))
+    }
+
+    private func actionStatusBadge(_ status: ActionStatus, summary: String?) -> some View {
+        let color: Color
+        let label: String
+        switch status {
+        case .accepted: (color, label) = (.green, summary ?? "Accepted")
+        case .rejected: (color, label) = (.red, summary ?? "Rejected")
+        case .executed: (color, label) = (.blue, summary ?? "Executed")
+        case .failed: (color, label) = (.orange, summary ?? "Failed")
+        case .pending: (color, label) = (.secondary, "Pending")
+        }
+        return Text(label)
+            .font(.system(size: 10.5, weight: .semibold))
+            .foregroundStyle(color)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2.5)
+            .background(Capsule().fill(color.opacity(0.14)))
+    }
+}
