@@ -1,8 +1,10 @@
+import AppKit
 import SwiftUI
 
 struct ChatStreamView: View {
     @ObservedObject var vm: WorkspaceViewModel
     @State private var isComposerFocused = false
+    @State private var composerHeight: CGFloat = 36
 
     var body: some View {
         VStack(spacing: 0) {
@@ -192,23 +194,28 @@ struct ChatStreamView: View {
                 ZStack(alignment: .topLeading) {
                     if vm.draftPrompt.isEmpty {
                         Text(vm.mode == .think
-                             ? "Ask to plan, architect, or debug… (@ to attach file)"
-                             : "Describe a change, feature, or command… (@ to attach file)")
+                             ? "Ask to plan, architect, or debug… (Return to send, Shift+Return newline)"
+                             : "Describe a change, feature, or command… (Return to send, Shift+Return newline)")
                             .font(.system(size: 13))
                             .foregroundStyle(.tertiary)
                             .padding(.horizontal, 6)
-                            .padding(.vertical, 7)
+                            .padding(.vertical, 8)
                             .allowsHitTesting(false)
                     }
 
-                    TextEditor(text: $vm.draftPrompt)
-                        .font(.system(size: 13))
-                        .scrollContentBackground(.hidden)
-                        .frame(minHeight: 36, maxHeight: 120)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .onChange(of: vm.draftPrompt) { _, val in
+                    ChatComposerRepresentable(
+                        text: $vm.draftPrompt,
+                        measuredHeight: $composerHeight,
+                        onTextChanged: { val in
                             vm.handleDraftChanged(val)
+                        },
+                        onSubmit: {
+                            if !vm.isGenerating && !vm.draftPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                vm.sendUserMessage()
+                            }
                         }
+                    )
+                    .frame(height: max(34, min(120, composerHeight)))
                 }
 
                 if vm.isGenerating {
@@ -236,8 +243,7 @@ struct ChatStreamView: View {
                     }
                     .buttonStyle(.borderless)
                     .disabled(vm.draftPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .keyboardShortcut(.return, modifiers: .command)
-                    .help("Send Message (⌘↩)")
+                    .help("Send Message (Return · Shift+Return for new line)")
                     .padding(.bottom, 4)
                 }
             }
@@ -332,6 +338,16 @@ private struct MessageBubbleRow: View {
             if !message.thinkingContent.isEmpty || message.isCurrentlyThinking {
                 ThinkingLogicCard(message: message) {
                     vm.toggleThinkingExpanded(messageID: message.id)
+                }
+            }
+
+            if !message.toolActivities.isEmpty {
+                VStack(alignment: .leading, spacing: 5) {
+                    ForEach(message.toolActivities) { activity in
+                        ToolActivityPillView(activity: activity) {
+                            vm.toggleToolActivityExpanded(messageID: message.id, activityID: activity.id)
+                        }
+                    }
                 }
             }
 
@@ -455,6 +471,193 @@ private struct ThinkingLogicCard: View {
             return "Thought for \(duration)"
         }
         return "Thinking logic"
+    }
+}
+
+// MARK: - Native Chat Composer (Return to Send, Shift+Return for New Line)
+
+private final class ChatComposerTextView: NSTextView {
+    var onSubmit: (() -> Void)?
+
+    override func keyDown(with event: NSEvent) {
+        let isReturn = event.keyCode == 36 || event.keyCode == 76
+        if isReturn {
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            if flags.contains(.shift) {
+                insertNewline(nil)
+                return
+            }
+            if !flags.contains(.control) && !flags.contains(.option) && !flags.contains(.command) {
+                // Respect active IME marked text composition (e.g. Japanese/Chinese input)
+                if hasMarkedText() {
+                    super.keyDown(with: event)
+                    return
+                }
+                onSubmit?()
+                return
+            }
+        }
+        super.keyDown(with: event)
+    }
+}
+
+private struct ChatComposerRepresentable: NSViewRepresentable {
+    @Binding var text: String
+    @Binding var measuredHeight: CGFloat
+    let onTextChanged: (String) -> Void
+    let onSubmit: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scrollView = NSScrollView()
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = false
+        scrollView.autohidesScrollers = true
+        scrollView.drawsBackground = false
+        scrollView.borderType = .noBorder
+
+        let textView = ChatComposerTextView(frame: .zero)
+        textView.delegate = context.coordinator
+        textView.onSubmit = onSubmit
+        textView.isRichText = false
+        textView.allowsUndo = true
+        textView.drawsBackground = false
+        textView.font = NSFont.systemFont(ofSize: 13)
+        textView.textColor = .labelColor
+        textView.insertionPointColor = .labelColor
+        textView.isAutomaticQuoteSubstitutionEnabled = false
+        textView.isAutomaticDashSubstitutionEnabled = false
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
+        textView.autoresizingMask = [.width]
+        textView.textContainer?.widthTracksTextView = true
+        textView.textContainerInset = NSSize(width: 2, height: 7)
+        textView.string = text
+
+        scrollView.documentView = textView
+        context.coordinator.textView = textView
+
+        DispatchQueue.main.async {
+            context.coordinator.recalculateHeight()
+        }
+        return scrollView
+    }
+
+    func updateNSView(_ scrollView: NSScrollView, context: Context) {
+        context.coordinator.parent = self
+        guard let textView = context.coordinator.textView else { return }
+        textView.onSubmit = onSubmit
+        textView.textColor = .labelColor
+        textView.insertionPointColor = .labelColor
+
+        if textView.string != text {
+            context.coordinator.isUpdatingProgrammatically = true
+            textView.string = text
+            let end = (text as NSString).length
+            textView.setSelectedRange(NSRange(location: end, length: 0))
+            context.coordinator.isUpdatingProgrammatically = false
+            context.coordinator.recalculateHeight()
+        }
+    }
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var parent: ChatComposerRepresentable
+        weak var textView: ChatComposerTextView?
+        var isUpdatingProgrammatically = false
+
+        init(_ parent: ChatComposerRepresentable) {
+            self.parent = parent
+        }
+
+        func textDidChange(_ notification: Notification) {
+            guard !isUpdatingProgrammatically, let textView else { return }
+            let val = textView.string
+            parent.text = val
+            parent.onTextChanged(val)
+            recalculateHeight()
+        }
+
+        func recalculateHeight() {
+            guard let textView,
+                  let layoutManager = textView.layoutManager,
+                  let textContainer = textView.textContainer else { return }
+            layoutManager.ensureLayout(for: textContainer)
+            let used = layoutManager.usedRect(for: textContainer)
+            let target = max(34, min(120, ceil(used.height + textView.textContainerInset.height * 2 + 2)))
+            if abs(parent.measuredHeight - target) > 0.5 {
+                DispatchQueue.main.async {
+                    self.parent.measuredHeight = target
+                }
+            }
+        }
+    }
+}
+
+private struct ToolActivityPillView: View {
+    let activity: ToolActivity
+    let onToggle: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button(action: onToggle) {
+                HStack(spacing: 6) {
+                    if activity.isRunning {
+                        ProgressView()
+                            .controlSize(.mini)
+                    } else {
+                        Image(systemName: activity.failed ? "exclamationmark.circle" : activity.iconName)
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(activity.failed ? Color.orange : Color.secondary)
+                    }
+
+                    Text(activity.pillLabel)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(activity.failed ? Color.orange : .secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+
+                    if let ms = activity.durationMs, !activity.isRunning {
+                        Text("\(ms)ms")
+                            .font(.system(size: 9.5, design: .monospaced))
+                            .foregroundStyle(.tertiary)
+                    }
+
+                    if !activity.detailOutput.isEmpty {
+                        Image(systemName: activity.isExpanded ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4.5)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if activity.isExpanded && !activity.detailOutput.isEmpty {
+                Divider().opacity(0.5)
+                ScrollView {
+                    Text(activity.detailOutput)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .textSelection(.enabled)
+                        .padding(8)
+                }
+                .frame(maxHeight: 180)
+            }
+        }
+        .background(
+            RoundedRectangle(cornerRadius: activity.isExpanded ? 8 : 10, style: .continuous)
+                .fill(Color.primary.opacity(0.04))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: activity.isExpanded ? 8 : 10, style: .continuous)
+                .stroke(activity.failed ? Color.orange.opacity(0.35) : Color.primary.opacity(0.09), lineWidth: 1)
+        )
     }
 }
 

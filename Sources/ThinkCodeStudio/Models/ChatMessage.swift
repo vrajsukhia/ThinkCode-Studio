@@ -33,6 +33,46 @@ enum ActionKind: String, Codable, Equatable {
     case runCommand
 }
 
+struct ToolActivity: Identifiable, Equatable {
+    let id: UUID
+    let toolName: String
+    var pillLabel: String
+    var detailOutput: String
+    var isExpanded: Bool
+    var isRunning: Bool
+    var failed: Bool
+    var durationMs: Int?
+
+    var iconName: String {
+        switch toolName {
+        case "search_code": return "magnifyingglass"
+        case "list_project_files": return "folder.badge.gearshape"
+        case "read_file_range", "read_file": return "doc.text.magnifyingglass"
+        default: return "wrench.and.screwdriver"
+        }
+    }
+
+    init(
+        id: UUID = UUID(),
+        toolName: String,
+        pillLabel: String,
+        detailOutput: String = "",
+        isExpanded: Bool = false,
+        isRunning: Bool = false,
+        failed: Bool = false,
+        durationMs: Int? = nil
+    ) {
+        self.id = id
+        self.toolName = toolName
+        self.pillLabel = pillLabel
+        self.detailOutput = detailOutput
+        self.isExpanded = isExpanded
+        self.isRunning = isRunning
+        self.failed = failed
+        self.durationMs = durationMs
+    }
+}
+
 struct ProposedAction: Identifiable, Equatable {
     let id: UUID
     let kind: ActionKind
@@ -91,6 +131,7 @@ struct ChatMessage: Identifiable, Equatable {
     var thinkingStartedAt: Date?
     var thinkingDuration: TimeInterval?
     var attachedFiles: [AttachedFileContext]
+    var toolActivities: [ToolActivity]
     var actions: [ProposedAction]
     var errorMessage: String?
     let createdAt: Date
@@ -108,6 +149,7 @@ struct ChatMessage: Identifiable, Equatable {
         thinkingStartedAt: Date? = nil,
         thinkingDuration: TimeInterval? = nil,
         attachedFiles: [AttachedFileContext] = [],
+        toolActivities: [ToolActivity] = [],
         actions: [ProposedAction] = [],
         errorMessage: String? = nil,
         createdAt: Date = Date(),
@@ -124,6 +166,7 @@ struct ChatMessage: Identifiable, Equatable {
         self.thinkingStartedAt = thinkingStartedAt
         self.thinkingDuration = thinkingDuration
         self.attachedFiles = attachedFiles
+        self.toolActivities = toolActivities
         self.actions = actions
         self.errorMessage = errorMessage
         self.createdAt = createdAt

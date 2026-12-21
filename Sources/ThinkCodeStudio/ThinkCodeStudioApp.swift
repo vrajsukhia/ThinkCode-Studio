@@ -2,6 +2,9 @@ import AppKit
 import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    weak var workspaceViewModel: WorkspaceViewModel?
+    private var didAttemptQuitSummary = false
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
@@ -9,6 +12,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         true
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard !didAttemptQuitSummary, let vm = workspaceViewModel else {
+            return .terminateNow
+        }
+        didAttemptQuitSummary = true
+        guard vm.shouldSummarizeCurrentSession else {
+            return .terminateNow
+        }
+
+        Task { @MainActor in
+            await vm.summarizeBeforeQuit()
+            NSApp.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
     }
 }
 
@@ -21,6 +40,9 @@ struct ThinkCodeStudioApp: App {
         WindowGroup("ThinkCode Studio") {
             ContentView(vm: vm)
                 .frame(minWidth: 980, minHeight: 620)
+                .onAppear {
+                    appDelegate.workspaceViewModel = vm
+                }
         }
         .defaultSize(width: 1360, height: 840)
         .windowToolbarStyle(.unified)
@@ -75,6 +97,11 @@ struct ThinkCodeStudioApp: App {
             }
 
             CommandMenu("AI") {
+                Button("Memory & Rules…") {
+                    vm.showMemorySheet = true
+                }
+                .keyboardShortcut("m", modifiers: .command)
+
                 Button("Manage Providers & Models…") {
                     vm.showProviderSheet = true
                 }

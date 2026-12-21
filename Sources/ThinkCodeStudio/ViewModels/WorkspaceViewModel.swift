@@ -14,10 +14,18 @@ final class WorkspaceViewModel: ObservableObject {
     @Published var diffDisplayMode: DiffDisplayMode = .sideBySide
     @Published var editorFontSize: CGFloat = 12.5
     @Published var showProviderSheet: Bool = false
+    @Published var showMemorySheet: Bool = false
     @Published var statusBanner: StatusBanner?
+
+    // MARK: - Persistent Memory & Rules
+    @Published var userRulesText: String = ""
+    @Published var sessionSummaries: [SessionSummaryEntry] = []
+    @Published var archivedSummaryCount: Int = 0
+    @Published var isSummarizingSession: Bool = false
 
     // MARK: - Project & Files
     @Published var projectURL: URL?
+    @Published var detectedStack: WorkspaceStackInfo?
     @Published var hasProjectPermission: Bool = false
     @Published var recentProjects: [RecentProject] = []
     @Published var fileTree: [FileNode] = []
@@ -37,11 +45,35 @@ final class WorkspaceViewModel: ObservableObject {
     @Published var activeDocumentURL: URL?
 
     // MARK: - AI Mode & Providers
-    @Published var mode: WorkspaceMode = .code
+    @Published var mode: WorkspaceMode = .code {
+        didSet {
+            if mode != oldValue {
+                thinkingEffort = (mode == .think) ? .high : .low
+            }
+        }
+    }
+    @Published var thinkingEffort: ThinkingEffort = .low
     @Published var providers: [LLMProviderConfig] = []
     @Published var selectedProviderID: UUID = LLMProviderConfig.defaultProviders[0].id
     @Published var isFetchingModels: Bool = false
     @Published var modelFetchError: String?
+
+    // MARK: - Git & Checkpoints
+    @Published var checkpointStack: [CheckpointRecord] = []
+    @Published var gitStatus: GitStatusSnapshot = .notARepo
+    @Published var showGitPopover: Bool = false
+    @Published var commitMessageDraft: String = ""
+    @Published var isGeneratingCommitMessage: Bool = false
+    @Published var isCommittingGit: Bool = false
+    @Published var gitActionFeedback: (isError: Bool, text: String)?
+
+    var canUndoLastAIChange: Bool {
+        !checkpointStack.isEmpty
+    }
+
+    var lastCheckpointSummary: String? {
+        checkpointStack.last?.fileNamesSummary
+    }
 
     // MARK: - Chat & Streaming
     @Published var messages: [ChatMessage] = []
@@ -55,9 +87,12 @@ final class WorkspaceViewModel: ObservableObject {
     let terminal = PTYTerminalSession()
     private let llmClient = LLMClient()
     private let bookmarkService = BookmarkService.shared
+    private let memoryService = MemoryService.shared
+    private let checkpointService = CheckpointService.shared
     private var streamTask: Task<Void, Never>?
     private var thinkingTimer: Timer?
     private var statusDismissTask: Task<Void, Never>?
+    private var lastSummarizedFingerprint: String?
 
     private let providersKey = "ThinkCodeStudio.providers.v1"
     private let selectedProviderKey = "ThinkCodeStudio.selectedProviderID.v1"
@@ -115,6 +150,7 @@ final class WorkspaceViewModel: ObservableObject {
     // MARK: - Init
     init() {
         loadProviders()
+        reloadMemoryFromDisk()
         recentProjects = bookmarkService.loadRecentProjects()
         restoreLastProjectIfAvailable()
         seedWelcomeMessage()
@@ -178,23 +214,34 @@ final class WorkspaceViewModel: ObservableObject {
     }
 
     func openProject(at url: URL, autoAllowReads: Bool) {
+        if let current = projectURL, current.standardizedFileURL != url.standardizedFileURL {
+            triggerBackgroundSummaryIfNeeded()
+        }
         let granted = bookmarkService.beginAccessing(url)
         projectURL = url
+        detectedStack = WorkspaceStackDetector.detect(at: url)
         hasProjectPermission = granted
         autoAllowReadsInProject = autoAllowReads
         bookmarkService.saveProject(url, autoAllowReads: autoAllowReads)
         recentProjects = bookmarkService.loadRecentProjects()
         refreshFileTree()
+        refreshGitStatus()
         terminal.changeDirectory(to: url)
-        showBanner("Opened \(url.lastPathComponent)", kind: .success)
+        if let tag = detectedStack?.shortTag, !tag.isEmpty {
+            showBanner("Opened \(url.lastPathComponent) (\(tag))", kind: .success)
+        } else {
+            showBanner("Opened \(url.lastPathComponent)", kind: .success)
+        }
     }
 
     private func restoreLastProjectIfAvailable() {
         guard let restored = bookmarkService.restoreLastProject() else { return }
         projectURL = restored.url
+        detectedStack = WorkspaceStackDetector.detect(at: restored.url)
         hasProjectPermission = true
         autoAllowReadsInProject = restored.autoAllowReads
         refreshFileTree()
+        refreshGitStatus()
         terminal.start(in: restored.url)
     }
 
@@ -348,6 +395,7 @@ final class WorkspaceViewModel: ObservableObject {
         do {
             try FileSystemService.writeTextFile(openDocuments[idx].content, to: activeURL)
             openDocuments[idx].savedContent = openDocuments[idx].content
+            refreshGitStatus()
             showBanner("Saved \(activeURL.lastPathComponent)", kind: .success, autoDismiss: 1.8)
         } catch {
             showBanner("Save failed: \(error.localizedDescription)", kind: .error)
@@ -545,9 +593,163 @@ final class WorkspaceViewModel: ObservableObject {
 
     func clearChat() {
         stopGeneration()
+        triggerBackgroundSummaryIfNeeded()
         messages.removeAll()
+        lastSummarizedFingerprint = nil
         rightPaneMode = .editor
         seedWelcomeMessage()
+    }
+
+    // MARK: - Persistent Memory & Rules Helpers
+    func reloadMemoryFromDisk() {
+        userRulesText = memoryService.loadUserRules()
+        sessionSummaries = memoryService.loadSessionSummaries()
+        archivedSummaryCount = memoryService.archivedSummaryCount()
+    }
+
+    func saveUserRules(_ content: String) {
+        if memoryService.saveUserRules(content) {
+            userRulesText = content
+            showBanner("Saved user_rules.md", kind: .success, autoDismiss: 2.0)
+        } else {
+            showBanner("Failed to save user_rules.md", kind: .error)
+        }
+    }
+
+    func updateSessionSummary(_ entry: SessionSummaryEntry) {
+        guard let idx = sessionSummaries.firstIndex(where: { $0.id == entry.id }) else { return }
+        sessionSummaries[idx] = entry
+        memoryService.saveSessionSummaries(sessionSummaries)
+        archivedSummaryCount = memoryService.archivedSummaryCount()
+    }
+
+    func deleteSessionSummary(id: UUID) {
+        sessionSummaries.removeAll { $0.id == id }
+        memoryService.saveSessionSummaries(sessionSummaries)
+        archivedSummaryCount = memoryService.archivedSummaryCount()
+    }
+
+    func revealMemoryFolderInFinder() {
+        memoryService.ensureStorageInitialized()
+        NSWorkspace.shared.activateFileViewerSelecting([memoryService.directoryURL])
+    }
+
+    private func substantiveConversationMessages() -> [[String: String]] {
+        messages
+            .filter { $0.modelLabel != "ThinkCode Studio" && $0.errorMessage == nil && !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            .map { ["role": $0.role.rawValue, "content": $0.content] }
+    }
+
+    private func conversationFingerprint(_ items: [[String: String]]) -> String {
+        let joined = items.map { "\($0["role"] ?? ""):\($0["content"] ?? "")" }.joined(separator: "|")
+        return "\(items.count):\(joined.hashValue)"
+    }
+
+    var shouldSummarizeCurrentSession: Bool {
+        let items = substantiveConversationMessages()
+        guard items.count >= 4 else { return false }
+        return conversationFingerprint(items) != lastSummarizedFingerprint
+    }
+
+    private func triggerBackgroundSummaryIfNeeded() {
+        let items = substantiveConversationMessages()
+        guard items.count >= 4 else { return }
+        let fingerprint = conversationFingerprint(items)
+        guard fingerprint != lastSummarizedFingerprint else { return }
+        lastSummarizedFingerprint = fingerprint
+
+        let provider = selectedProvider
+        let apiKey = KeychainService.loadAPIKey(account: provider.keychainAccount)
+        let topic = projectURL?.lastPathComponent ?? deriveTopic(from: items)
+        let stackTag = projectURL != nil ? detectedStack?.shortTag : nil
+        let client = self.llmClient
+
+        Task.detached(priority: .utility) { [weak self] in
+            do {
+                let bullets = try await client.summarizeConversation(
+                    provider: provider,
+                    apiKey: apiKey,
+                    messages: items,
+                    projectName: stackTag.flatMap { $0.isEmpty ? nil : "\(topic) (\($0))" } ?? topic,
+                    timeoutInterval: 20
+                )
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.sessionSummaries = self.memoryService.appendSummary(topic: topic, stackTag: stackTag, bullets: bullets)
+                    self.archivedSummaryCount = self.memoryService.archivedSummaryCount()
+                }
+            } catch {
+                // Silent on automatic background summary if offline
+            }
+        }
+    }
+
+    func summarizeBeforeQuit() async {
+        let items = substantiveConversationMessages()
+        guard items.count >= 4 else { return }
+        let fingerprint = conversationFingerprint(items)
+        guard fingerprint != lastSummarizedFingerprint else { return }
+        lastSummarizedFingerprint = fingerprint
+
+        let provider = selectedProvider
+        let apiKey = KeychainService.loadAPIKey(account: provider.keychainAccount)
+        let topic = projectURL?.lastPathComponent ?? deriveTopic(from: items)
+        let stackTag = projectURL != nil ? detectedStack?.shortTag : nil
+
+        // Bound quit wait time strictly to 3.5 seconds so quitting never hangs
+        if let bullets = try? await llmClient.summarizeConversation(
+            provider: provider,
+            apiKey: apiKey,
+            messages: items,
+            projectName: stackTag.flatMap { $0.isEmpty ? nil : "\(topic) (\($0))" } ?? topic,
+            timeoutInterval: 3.5
+        ) {
+            sessionSummaries = memoryService.appendSummary(topic: topic, stackTag: stackTag, bullets: bullets)
+            archivedSummaryCount = memoryService.archivedSummaryCount()
+        }
+    }
+
+    func summarizeCurrentChatNow() async -> (success: Bool, message: String) {
+        let items = substantiveConversationMessages()
+        guard !items.isEmpty else {
+            return (false, "No conversation messages to summarize yet.")
+        }
+
+        isSummarizingSession = true
+        defer { isSummarizingSession = false }
+
+        let provider = selectedProvider
+        let apiKey = KeychainService.loadAPIKey(account: provider.keychainAccount)
+        let topic = projectURL?.lastPathComponent ?? deriveTopic(from: items)
+        let stackTag = projectURL != nil ? detectedStack?.shortTag : nil
+
+        do {
+            let bullets = try await llmClient.summarizeConversation(
+                provider: provider,
+                apiKey: apiKey,
+                messages: items,
+                projectName: stackTag.flatMap { $0.isEmpty ? nil : "\(topic) (\($0))" } ?? topic,
+                timeoutInterval: 30
+            )
+            lastSummarizedFingerprint = conversationFingerprint(items)
+            sessionSummaries = memoryService.appendSummary(topic: topic, stackTag: stackTag, bullets: bullets)
+            archivedSummaryCount = memoryService.archivedSummaryCount()
+            return (true, "Saved summary to session_summaries.md")
+        } catch {
+            return (false, "Summarization failed: \(error.localizedDescription)")
+        }
+    }
+
+    private func deriveTopic(from items: [[String: String]]) -> String {
+        if let firstUser = items.first(where: { $0["role"] == "user" })?["content"] {
+            let cleaned = firstUser
+                .replacingOccurrences(of: "\n", with: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !cleaned.isEmpty {
+                return cleaned.count > 44 ? String(cleaned.prefix(44)) + "…" : cleaned
+            }
+        }
+        return "General Session"
     }
 
     func stopGeneration() {
@@ -567,10 +769,20 @@ final class WorkspaceViewModel: ObservableObject {
 
     private func buildAPIMessages() -> [[String: String]] {
         let projectSummary = projectURL.map { FileSystemService.projectSummary(rootURL: $0, maxEntries: 90) }
+        let rules = memoryService.loadUserRules()
+        let recentMemory = memoryService.latestSummariesForPrompt(
+            currentProjectName: projectURL?.lastPathComponent,
+            projectLimit: 5,
+            globalLimit: 2
+        )
+        let stackSummary = detectedStack?.promptSummary
         let sysPrompt = llmClient.buildSystemPrompt(
             mode: mode,
             projectName: projectURL?.lastPathComponent,
-            projectStructure: projectSummary
+            projectStructure: projectSummary,
+            userRules: rules,
+            recentSessionMemory: recentMemory,
+            workspaceStack: stackSummary
         )
 
         var payload: [[String: String]] = [
@@ -601,8 +813,10 @@ final class WorkspaceViewModel: ObservableObject {
     private func runAssistantTurn() {
         let provider = selectedProvider
         let apiKey = KeychainService.loadAPIKey(account: provider.keychainAccount)
-        let apiMessages = buildAPIMessages()
         let activeMode = mode
+        let activeEffort = thinkingEffort
+        let rootURL = projectURL
+        let maxToolSteps = 8
 
         let assistantMsg = ChatMessage(
             role: .assistant,
@@ -618,61 +832,178 @@ final class WorkspaceViewModel: ObservableObject {
         let messageID = assistantMsg.id
         isGenerating = true
 
-        let splitter = ThinkTagStreamSplitter()
-        var rawContentBuffer = ""
-
+        var turnMessages = buildAPIMessages()
         startThinkingTimer(for: messageID)
 
         streamTask = Task { [weak self] in
             guard let self else { return }
+            var toolStepsUsed = 0
+            var accumulatedProse = ""
+            var finalPendingActions: [ProposedAction] = []
+            var autoReadURLs: [URL] = []
+
             do {
-                try await llmClient.streamChatCompletion(
-                    provider: provider,
-                    apiKey: apiKey,
-                    messages: apiMessages
-                ) { delta in
-                    guard let idx = self.messages.firstIndex(where: { $0.id == messageID }) else { return }
+                while !Task.isCancelled {
+                    let splitter = ThinkTagStreamSplitter()
+                    var stepContentBuffer = ""
+                    var stepToolCalls: [RawToolInvocation] = []
 
-                    if !delta.reasoningDelta.isEmpty {
-                        if self.messages[idx].thinkingStartedAt == nil {
-                            self.messages[idx].thinkingStartedAt = Date()
-                        }
-                        self.messages[idx].isCurrentlyThinking = true
-                        self.messages[idx].thinkingContent += delta.reasoningDelta
-                    }
+                    let stepBaseProse = accumulatedProse
+                    let stepPrefix = stepBaseProse.isEmpty ? "" : "\n\n"
 
-                    if !delta.contentDelta.isEmpty {
-                        let split = splitter.consume(delta.contentDelta)
-                        if !split.thinking.isEmpty {
+                    let streamResult = try await llmClient.streamChatCompletion(
+                        provider: provider,
+                        apiKey: apiKey,
+                        mode: activeMode,
+                        messages: turnMessages,
+                        reasoningEffort: activeEffort
+                    ) { delta in
+                        guard let idx = self.messages.firstIndex(where: { $0.id == messageID }) else { return }
+
+                        if !delta.reasoningDelta.isEmpty {
                             if self.messages[idx].thinkingStartedAt == nil {
                                 self.messages[idx].thinkingStartedAt = Date()
                             }
                             self.messages[idx].isCurrentlyThinking = true
-                            self.messages[idx].thinkingContent += split.thinking
+                            self.messages[idx].thinkingContent += delta.reasoningDelta
                         }
-                        if !split.content.isEmpty {
-                            if self.messages[idx].isCurrentlyThinking && !split.isCurrentlyThinking {
+
+                        if !delta.contentDelta.isEmpty {
+                            let split = splitter.consume(delta.contentDelta)
+                            if !split.toolCalls.isEmpty {
+                                stepToolCalls.append(contentsOf: split.toolCalls)
+                            }
+                            if !split.thinking.isEmpty {
+                                if self.messages[idx].thinkingStartedAt == nil {
+                                    self.messages[idx].thinkingStartedAt = Date()
+                                }
+                                self.messages[idx].isCurrentlyThinking = true
+                                self.messages[idx].thinkingContent += split.thinking
+                            }
+                            if !split.content.isEmpty {
+                                if self.messages[idx].isCurrentlyThinking && !split.isCurrentlyThinking && delta.reasoningDelta.isEmpty {
+                                    self.finishThinkingPhase(at: idx)
+                                }
+                                stepContentBuffer += split.content
+                                self.messages[idx].content = stepBaseProse + (stepContentBuffer.isEmpty ? "" : stepPrefix + stepContentBuffer)
+                            } else if self.messages[idx].isCurrentlyThinking && !split.isCurrentlyThinking && delta.reasoningDelta.isEmpty {
                                 self.finishThinkingPhase(at: idx)
                             }
-                            rawContentBuffer += split.content
-                            self.messages[idx].content = rawContentBuffer
                         }
                     }
+
+                    // Flush remaining splitter buffer
+                    let flushed = splitter.flush()
+                    if !flushed.toolCalls.isEmpty {
+                        stepToolCalls.append(contentsOf: flushed.toolCalls)
+                    }
+                    stepToolCalls.append(contentsOf: streamResult.toolCalls)
+
+                    if let idx = self.messages.firstIndex(where: { $0.id == messageID }) {
+                        if !flushed.thinking.isEmpty {
+                            self.messages[idx].thinkingContent += flushed.thinking
+                        }
+                        if !flushed.content.isEmpty {
+                            stepContentBuffer += flushed.content
+                        }
+                        self.finishThinkingPhase(at: idx)
+                    }
+
+                    // Extract structured tool calls (OpenAI, Inkling 2 native, and XML fallback)
+                    let extracted = ActionBlockParser.extract(
+                        from: stepContentBuffer,
+                        mode: activeMode,
+                        streamedToolCalls: stepToolCalls
+                    )
+
+                    if !extracted.cleanText.isEmpty {
+                        accumulatedProse = stepBaseProse.isEmpty
+                            ? extracted.cleanText
+                            : stepBaseProse + "\n\n" + extracted.cleanText
+                    }
+                    if let idx = self.messages.firstIndex(where: { $0.id == messageID }) {
+                        self.messages[idx].content = accumulatedProse
+                    }
+
+                    // Partition read-only auto-runnable tools vs approval-gated actions
+                    let autoRunnable = extracted.toolCalls.filter { $0.isReadOnlyAutoRunnable }
+                    let approvalActions = self.buildProposedActions(from: extracted.actions, autoReadURLs: &autoReadURLs)
+
+                    // Collect any approval-gated actions (Code Mode edits/commands, or whole-file read prompts)
+                    if !approvalActions.isEmpty {
+                        finalPendingActions.append(contentsOf: approvalActions)
+                    }
+
+                    // If no read-only tool calls OR step budget exhausted OR no project open, finalize turn
+                    guard !autoRunnable.isEmpty, toolStepsUsed < maxToolSteps, let root = rootURL else {
+                        break
+                    }
+
+                    var toolResultsForModel: [String] = []
+                    for call in autoRunnable {
+                        try Task.checkCancellation()
+                        if toolStepsUsed >= maxToolSteps {
+                            toolResultsForModel.append("Tool step limit (\(maxToolSteps)) reached. Provide your best final answer now using the evidence already gathered.")
+                            break
+                        }
+                        toolStepsUsed += 1
+
+                        let initialLabel = self.runningToolLabel(for: call)
+                        let activity = ToolActivity(
+                            toolName: call.canonicalName,
+                            pillLabel: initialLabel,
+                            detailOutput: "",
+                            isExpanded: false,
+                            isRunning: true
+                        )
+                        if let idx = self.messages.firstIndex(where: { $0.id == messageID }) {
+                            self.messages[idx].toolActivities.append(activity)
+                        }
+
+                        let startTime = Date()
+                        let execution = await Task.detached(priority: .userInitiated) {
+                            WorkspaceViewModel.executeReadOnlyTool(call, rootURL: root)
+                        }.value
+                        let elapsedMs = max(1, Int(Date().timeIntervalSince(startTime) * 1000))
+
+                        if let idx = self.messages.firstIndex(where: { $0.id == messageID }),
+                           let actIdx = self.messages[idx].toolActivities.firstIndex(where: { $0.id == activity.id }) {
+                            self.messages[idx].toolActivities[actIdx].pillLabel = execution.pillLabel
+                            self.messages[idx].toolActivities[actIdx].detailOutput = execution.output
+                            self.messages[idx].toolActivities[actIdx].failed = execution.failed
+                            self.messages[idx].toolActivities[actIdx].durationMs = elapsedMs
+                            self.messages[idx].toolActivities[actIdx].isRunning = false
+                        }
+
+                        toolResultsForModel.append(execution.output)
+                    }
+
+                    // Feed compact read-only tool results back into the conversation for the next reasoning step
+                    let assistantStub = extracted.cleanText.isEmpty
+                        ? "Called read-only workspace tool(s): " + autoRunnable.map(\.canonicalName).joined(separator: ", ")
+                        : extracted.cleanText
+                    turnMessages.append(["role": "assistant", "content": assistantStub])
+
+                    let remainingSteps = max(0, maxToolSteps - toolStepsUsed)
+                    let budgetNote = remainingSteps == 0
+                        ? "\n\n(Tool step budget reached — please write your final answer now.)"
+                        : "\n\n(Remaining tool steps this turn: \(remainingSteps). Call another read-only tool if needed, or answer concisely.)"
+                    turnMessages.append([
+                        "role": "user",
+                        "content": "Tool results:\n\n" + toolResultsForModel.joined(separator: "\n\n---\n\n") + budgetNote
+                    ])
                 }
 
-                // Flush remaining think-splitter buffer
-                let flushed = splitter.flush()
                 if let idx = self.messages.firstIndex(where: { $0.id == messageID }) {
-                    if !flushed.thinking.isEmpty {
-                        self.messages[idx].thinkingContent += flushed.thinking
-                    }
-                    if !flushed.content.isEmpty {
-                        rawContentBuffer += flushed.content
-                        self.messages[idx].content = rawContentBuffer
-                    }
                     self.finishThinkingPhase(at: idx)
                     self.messages[idx].isStreaming = false
-                    self.finalizeAssistantActions(at: idx)
+                    self.messages[idx].actions = finalPendingActions
+
+                    // Auto-open the first file change diff in right pane
+                    if let firstDiff = finalPendingActions.first(where: { $0.kind == .editFile || $0.kind == .createFile }) {
+                        self.isEditorVisible = true
+                        self.rightPaneMode = .diff(actionID: firstDiff.id)
+                    }
                 }
             } catch is CancellationError {
                 // Handled by stopGeneration()
@@ -687,7 +1018,61 @@ final class WorkspaceViewModel: ObservableObject {
             self.stopThinkingTimer()
             self.isGenerating = false
             self.streamTask = nil
+
+            // If user opted in to auto-allow whole-file <read_file> prompts, follow up automatically
+            if !Task.isCancelled && !autoReadURLs.isEmpty && !self.isGenerating {
+                self.followUpWithAutoReadFiles(autoReadURLs)
+            }
         }
+    }
+
+    private func runningToolLabel(for call: ParsedToolKind) -> String {
+        switch call {
+        case .searchCode(let query, _):
+            return "Searching for \"\(query)\"…"
+        case .listProjectFiles(let dir, _):
+            let label = (dir?.isEmpty == false) ? dir! : "project root"
+            return "Listing \(label)…"
+        case .readFileRange(let path, let start, let end):
+            let name = URL(fileURLWithPath: path).lastPathComponent
+            if let end { return "Reading \(name) lines \(start)–\(end)…" }
+            return "Reading \(name) from line \(start)…"
+        default:
+            return "Running \(call.canonicalName)…"
+        }
+    }
+
+    nonisolated private static func executeReadOnlyTool(
+        _ call: ParsedToolKind,
+        rootURL: URL
+    ) -> (pillLabel: String, output: String, failed: Bool) {
+        switch call {
+        case .searchCode(let query, let pattern):
+            let result = WorkspaceSearchService.searchCode(query: query, filePattern: pattern, in: rootURL)
+            return (result.pillSummary, result.formattedForModel, false)
+
+        case .listProjectFiles(let dir, let depth):
+            let result = WorkspaceSearchService.listProjectFiles(directory: dir, maxDepth: depth, in: rootURL)
+            return (result.pillSummary, result.formattedOutput, result.formattedOutput.hasPrefix("Error:"))
+
+        case .readFileRange(let path, let start, let end):
+            do {
+                let result = try WorkspaceSearchService.readFileRange(path: path, startLine: start, endLine: end, in: rootURL)
+                return (result.pillSummary, result.formattedForModel, false)
+            } catch {
+                let name = URL(fileURLWithPath: path).lastPathComponent
+                return ("Failed to read \(name)", "Error reading `\(path)`: \(error.localizedDescription)", true)
+            }
+
+        default:
+            return ("Unsupported tool", "Tool `\(call.canonicalName)` is not auto-runnable.", true)
+        }
+    }
+
+    func toggleToolActivityExpanded(messageID: UUID, activityID: UUID) {
+        guard let mIdx = messages.firstIndex(where: { $0.id == messageID }),
+              let aIdx = messages[mIdx].toolActivities.firstIndex(where: { $0.id == activityID }) else { return }
+        messages[mIdx].toolActivities[aIdx].isExpanded.toggle()
     }
 
     private func startThinkingTimer(for messageID: UUID) {
@@ -721,15 +1106,13 @@ final class WorkspaceViewModel: ObservableObject {
         }
     }
 
-    private func finalizeAssistantActions(at idx: Int) {
-        let modeUsed = messages[idx].modeUsed ?? mode
-        let extracted = ActionBlockParser.extract(from: messages[idx].content, mode: modeUsed)
-        messages[idx].content = extracted.cleanText
-
+    private func buildProposedActions(
+        from parsedBlocks: [ParsedActionBlock],
+        autoReadURLs: inout [URL]
+    ) -> [ProposedAction] {
         var builtActions: [ProposedAction] = []
-        var autoReadURLs: [URL] = []
 
-        for parsed in extracted.actions {
+        for parsed in parsedBlocks {
             switch parsed.kind {
             case .readFile:
                 guard let path = parsed.path else { continue }
@@ -795,39 +1178,51 @@ final class WorkspaceViewModel: ObservableObject {
             }
         }
 
+        return builtActions
+    }
+
+    private func followUpWithAutoReadFiles(_ autoReadURLs: [URL]) {
+        let loaded = autoReadURLs.compactMap { url -> AttachedFileContext? in
+            guard let text = try? FileSystemService.readTextFile(at: url) else { return nil }
+            let rel = projectURL.map { root -> String in
+                let rp = root.standardizedFileURL.path
+                return url.path.hasPrefix(rp + "/") ? String(url.path.dropFirst(rp.count + 1)) : url.lastPathComponent
+            } ?? url.lastPathComponent
+            return AttachedFileContext(
+                relativePath: rel,
+                absolutePath: url.path,
+                content: text,
+                lineCount: text.components(separatedBy: "\n").count
+            )
+        }
+        if !loaded.isEmpty {
+            let names = loaded.map(\.relativePath).joined(separator: ", ")
+            messages.append(ChatMessage(
+                role: .user,
+                content: "Here are the requested file(s) (`\(names)`). Please continue.",
+                attachedFiles: loaded,
+                modeUsed: mode
+            ))
+            runAssistantTurn()
+        }
+    }
+
+    private func finalizeAssistantActions(at idx: Int) {
+        let modeUsed = messages[idx].modeUsed ?? mode
+        let extracted = ActionBlockParser.extract(from: messages[idx].content, mode: modeUsed)
+        messages[idx].content = extracted.cleanText
+
+        var autoReadURLs: [URL] = []
+        let builtActions = buildProposedActions(from: extracted.actions, autoReadURLs: &autoReadURLs)
         messages[idx].actions = builtActions
 
-        // Auto-open the first file change diff in right pane if none pending
         if let firstDiff = builtActions.first(where: { $0.kind == .editFile || $0.kind == .createFile }) {
             isEditorVisible = true
             rightPaneMode = .diff(actionID: firstDiff.id)
         }
 
-        // If auto-allow reads is enabled, read requested files and feed back seamlessly
         if !autoReadURLs.isEmpty {
-            let loaded = autoReadURLs.compactMap { url -> AttachedFileContext? in
-                guard let text = try? FileSystemService.readTextFile(at: url) else { return nil }
-                let rel = projectURL.map { root -> String in
-                    let rp = root.standardizedFileURL.path
-                    return url.path.hasPrefix(rp + "/") ? String(url.path.dropFirst(rp.count + 1)) : url.lastPathComponent
-                } ?? url.lastPathComponent
-                return AttachedFileContext(
-                    relativePath: rel,
-                    absolutePath: url.path,
-                    content: text,
-                    lineCount: text.components(separatedBy: "\n").count
-                )
-            }
-            if !loaded.isEmpty {
-                let names = loaded.map(\.relativePath).joined(separator: ", ")
-                messages.append(ChatMessage(
-                    role: .user,
-                    content: "Here are the requested file(s) (`\(names)`). Please continue.",
-                    attachedFiles: loaded,
-                    modeUsed: mode
-                ))
-                runAssistantTurn()
-            }
+            followUpWithAutoReadFiles(autoReadURLs)
         }
     }
 
@@ -889,6 +1284,23 @@ final class WorkspaceViewModel: ObservableObject {
 
         do {
             let resolved = try FileSystemService.resolveProjectURL(relativePath: path, rootURL: root)
+            let turnID = messages[msgIdx].id
+            let existingTurnCheckpoint = (checkpointStack.last?.turnMessageID == turnID && checkpointStack.last?.projectRoot.standardizedFileURL == root.standardizedFileURL)
+                ? checkpointStack.last
+                : nil
+            let updatedCheckpoint = checkpointService.recordBeforeEdit(
+                targetURL: resolved,
+                relativePath: path,
+                projectRoot: root,
+                turnMessageID: turnID,
+                existingTurnCheckpoint: existingTurnCheckpoint
+            )
+            if existingTurnCheckpoint != nil, !checkpointStack.isEmpty {
+                checkpointStack[checkpointStack.count - 1] = updatedCheckpoint
+            } else {
+                checkpointStack.append(updatedCheckpoint)
+            }
+
             try FileSystemService.writeTextFile(newContent, to: resolved)
             messages[msgIdx].actions[actIdx].status = .accepted
             messages[msgIdx].actions[actIdx].resultSummary = "Saved to disk"
@@ -908,11 +1320,117 @@ final class WorkspaceViewModel: ObservableObject {
                 rightPaneMode = .editor
             }
             refreshFileTree()
+            refreshGitStatus()
             showBanner("Applied changes to \(resolved.lastPathComponent)", kind: .success)
         } catch {
             messages[msgIdx].actions[actIdx].status = .failed
             messages[msgIdx].actions[actIdx].resultSummary = error.localizedDescription
             showBanner("Failed to apply change: \(error.localizedDescription)", kind: .error)
+        }
+    }
+
+    // MARK: - 1-Click Checkpoint Undo
+    func undoLastAIChange() {
+        guard let checkpoint = checkpointStack.popLast() else { return }
+        do {
+            let touchedURLs = try checkpointService.restore(checkpoint)
+            for url in touchedURLs {
+                if FileManager.default.fileExists(atPath: url.path) {
+                    if let restoredContent = try? FileSystemService.readTextFile(at: url),
+                       let docIdx = openDocuments.firstIndex(where: { $0.url.standardizedFileURL == url.standardizedFileURL }) {
+                        openDocuments[docIdx].content = restoredContent
+                        openDocuments[docIdx].savedContent = restoredContent
+                    }
+                } else {
+                    openDocuments.removeAll { $0.url.standardizedFileURL == url.standardizedFileURL }
+                    if activeDocumentURL?.standardizedFileURL == url.standardizedFileURL {
+                        activeDocumentURL = openDocuments.last?.url
+                    }
+                }
+            }
+            if case .diff = rightPaneMode {
+                rightPaneMode = .editor
+            }
+            refreshFileTree()
+            refreshGitStatus()
+            showBanner("Reverted \(checkpoint.fileNamesSummary)", kind: .info)
+        } catch {
+            showBanner("Undo failed: \(error.localizedDescription)", kind: .error)
+        }
+    }
+
+    // MARK: - Git & GitHub Integration
+    func refreshGitStatus() {
+        guard let root = projectURL else {
+            gitStatus = .notARepo
+            return
+        }
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let snapshot = GitService.fetchStatus(at: root)
+            DispatchQueue.main.async {
+                self?.gitStatus = snapshot
+            }
+        }
+    }
+
+    func generateAICommitMessage() async {
+        guard let root = projectURL, gitStatus.isGitRepo else { return }
+        isGeneratingCommitMessage = true
+        gitActionFeedback = nil
+        defer { isGeneratingCommitMessage = false }
+
+        let diffSummary = await Task.detached(priority: .userInitiated) {
+            GitService.diffSummaryForCommitMessage(at: root)
+        }.value
+        guard !diffSummary.isEmpty else {
+            gitActionFeedback = (true, "No changes detected to summarize.")
+            return
+        }
+
+        let provider = selectedProvider
+        let apiKey = KeychainService.loadAPIKey(account: provider.keychainAccount)
+        let branch = gitStatus.branch
+
+        do {
+            let msg = try await llmClient.generateCommitMessage(
+                provider: provider,
+                apiKey: apiKey,
+                diffSummary: diffSummary,
+                branch: branch
+            )
+            commitMessageDraft = msg
+            gitActionFeedback = nil
+        } catch {
+            gitActionFeedback = (true, "Failed to draft message: \(error.localizedDescription)")
+        }
+    }
+
+    func performGitCommit(push: Bool) {
+        guard let root = projectURL, gitStatus.isGitRepo else { return }
+        let message = commitMessageDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !message.isEmpty else {
+            gitActionFeedback = (true, "Enter a commit message first.")
+            return
+        }
+
+        isCommittingGit = true
+        gitActionFeedback = nil
+
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let result = GitService.commitAndPush(message: message, push: push, at: root)
+            let updatedSnapshot = GitService.fetchStatus(at: root)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.isCommittingGit = false
+                self.gitStatus = updatedSnapshot
+                self.gitActionFeedback = (!result.success, result.output)
+                if result.success {
+                    self.commitMessageDraft = ""
+                    self.showBanner(result.output, kind: .success)
+                } else {
+                    self.showBanner(result.output, kind: .error)
+                }
+            }
         }
     }
 

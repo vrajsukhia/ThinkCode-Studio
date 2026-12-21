@@ -35,6 +35,9 @@ struct ContentView: View {
         .sheet(isPresented: $vm.showProviderSheet) {
             ProviderSettingsView(vm: vm)
         }
+        .sheet(isPresented: $vm.showMemorySheet) {
+            MemorySettingsView(vm: vm)
+        }
         .sheet(item: $vm.pendingNewItem) { target in
             newItemSheet(target: target)
         }
@@ -139,17 +142,81 @@ struct ContentView: View {
             .help("Open Project Folder (⌘O)")
         }
 
-        // Mode Switcher Segmented Control
+        // Mode Switcher Segmented Control + Thinking Effort Pill
         ToolbarItem(placement: .principal) {
-            Picker("Mode", selection: $vm.mode) {
-                ForEach(WorkspaceMode.allCases) { mode in
-                    Label(mode.shortTitle, systemImage: mode.icon)
-                        .tag(mode)
+            HStack(spacing: 8) {
+                Picker("Mode", selection: $vm.mode) {
+                    ForEach(WorkspaceMode.allCases) { mode in
+                        Label(mode.shortTitle, systemImage: mode.icon)
+                            .tag(mode)
+                    }
                 }
+                .pickerStyle(.segmented)
+                .frame(width: 170)
+                .help(vm.mode.description)
+
+                Picker("Effort", selection: $vm.thinkingEffort) {
+                    ForEach(ThinkingEffort.allCases) { effort in
+                        Text(effort.shortTitle).tag(effort)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 128)
+                .controlSize(.small)
+                .help("Thinking effort: \(vm.thinkingEffort.description)")
             }
-            .pickerStyle(.segmented)
-            .frame(width: 196)
-            .help(vm.mode.description)
+        }
+
+        // Git Branch Badge + Undo Last AI Edit
+        ToolbarItemGroup(placement: .primaryAction) {
+            if vm.canUndoLastAIChange {
+                Button {
+                    vm.undoLastAIChange()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.uturn.backward.circle.fill")
+                            .foregroundStyle(Color.orange)
+                        Text("Undo")
+                            .font(.system(size: 11, weight: .medium))
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(Color.orange.opacity(0.12)))
+                }
+                .buttonStyle(.plain)
+                .help("Undo Last AI Edit (\(vm.lastCheckpointSummary ?? ""))")
+            }
+
+            if vm.gitStatus.isGitRepo {
+                Button {
+                    vm.showGitPopover.toggle()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.triangle.branch")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(vm.gitStatus.changedCount > 0 ? Color.accentColor : Color.secondary)
+                        Text(vm.gitStatus.branch)
+                            .font(.system(size: 11, weight: .medium, design: .monospaced))
+                            .lineLimit(1)
+                        if vm.gitStatus.changedCount > 0 {
+                            Text("\(vm.gitStatus.changedCount)")
+                                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 4.5)
+                                .padding(.vertical, 0.5)
+                                .background(Capsule().fill(Color.accentColor))
+                        }
+                    }
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(Color.primary.opacity(0.06)))
+                }
+                .buttonStyle(.plain)
+                .popover(isPresented: $vm.showGitPopover, arrowEdge: .bottom) {
+                    GitPopoverView(vm: vm)
+                }
+                .help("Git Branch, AI Commit Message & Push to GitHub")
+            }
         }
 
         // Model Switcher Dropdown
@@ -200,6 +267,14 @@ struct ContentView: View {
 
         // Pane Toggles
         ToolbarItemGroup(placement: .primaryAction) {
+            Button {
+                vm.showMemorySheet = true
+            } label: {
+                Image(systemName: "brain.head.profile")
+                    .foregroundStyle(vm.showMemorySheet ? Color.purple : Color.secondary)
+            }
+            .help("Memory & Rules (⌘M)")
+
             Button {
                 vm.isSidebarVisible.toggle()
             } label: {

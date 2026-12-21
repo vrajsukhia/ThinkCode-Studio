@@ -77,6 +77,16 @@ struct DiffViewerView: View {
 
             Spacer()
 
+            if vm.canUndoLastAIChange {
+                Button {
+                    vm.undoLastAIChange()
+                } label: {
+                    Label("Undo Last AI Edit", systemImage: "arrow.uturn.backward")
+                }
+                .controlSize(.small)
+                .help("Revert last AI turn (\(vm.lastCheckpointSummary ?? ""))")
+            }
+
             Picker("", selection: $vm.diffDisplayMode) {
                 ForEach(DiffDisplayMode.allCases) { mode in
                     Text(mode.rawValue).tag(mode)

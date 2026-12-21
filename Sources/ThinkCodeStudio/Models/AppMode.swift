@@ -52,3 +52,27 @@ enum RightPaneMode: Equatable {
     case editor
     case diff(actionID: UUID)
 }
+
+enum ThinkingEffort: String, CaseIterable, Identifiable, Codable {
+    case low = "low"
+    case medium = "medium"
+    case high = "high"
+
+    var id: String { rawValue }
+
+    var shortTitle: String {
+        switch self {
+        case .low: return "Low"
+        case .medium: return "Med"
+        case .high: return "High"
+        }
+    }
+
+    var description: String {
+        switch self {
+        case .low: return "Fast, focused reasoning (0.2)"
+        case .medium: return "Balanced reasoning depth (0.7)"
+        case .high: return "Deep architectural reasoning (0.9)"
+        }
+    }
+}
