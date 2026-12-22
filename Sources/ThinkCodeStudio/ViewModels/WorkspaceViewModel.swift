@@ -22,6 +22,26 @@ final class WorkspaceViewModel: ObservableObject {
     @Published var sessionSummaries: [SessionSummaryEntry] = []
     @Published var archivedSummaryCount: Int = 0
     @Published var isSummarizingSession: Bool = false
+    @Published var liveSessionSummary: String = ""
+
+    // MARK: - Context & RAM Telemetry
+    @Published var estimatedContextTokens: Int = 0
+    @Published var modelRAMUsageText: String = "—"
+    @Published var isCleaningContext: Bool = false
+
+    var formattedContextTokens: String {
+        if estimatedContextTokens >= 1000 {
+            let k = Double(estimatedContextTokens) / 1000.0
+            return String(format: "~%.1fk tok", k)
+        }
+        return "~\(estimatedContextTokens) tok"
+    }
+
+    var telemetryTintColor: Color {
+        if estimatedContextTokens > 16_000 { return .red }
+        if estimatedContextTokens >= 10_000 { return .orange }
+        return .green
+    }
 
     // MARK: - Project & Files
     @Published var projectURL: URL?
@@ -99,9 +119,12 @@ final class WorkspaceViewModel: ObservableObject {
     private var streamTask: Task<Void, Never>?
     private var thinkingTimer: Timer?
     private var commandTimer: Timer?
+    private var telemetryTimer: Timer?
     private var runningCommands: [UUID: RunningCommandHandle] = [:]
     private var statusDismissTask: Task<Void, Never>?
     private var lastSummarizedFingerprint: String?
+    private var lastLiveSummarizedCount: Int = 0
+    private var isUpdatingLiveSummary: Bool = false
 
     private let providersKey = "ThinkCodeStudio.providers.v1"
     private let selectedProviderKey = "ThinkCodeStudio.selectedProviderID.v1"
@@ -164,13 +187,123 @@ final class WorkspaceViewModel: ObservableObject {
         recentProjects = bookmarkService.loadRecentProjects()
         restoreLastProjectIfAvailable()
         seedWelcomeMessage()
+        recalculateContextTokens()
+        startTelemetryTimer()
     }
 
     deinit {
         thinkingTimer?.invalidate()
         commandTimer?.invalidate()
+        telemetryTimer?.invalidate()
         for handle in runningCommands.values { handle.stop() }
         streamTask?.cancel()
+    }
+
+    private func startTelemetryTimer() {
+        sampleModelRAMUsage()
+        telemetryTimer?.invalidate()
+        telemetryTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            Task { @MainActor in
+                self.sampleModelRAMUsage()
+            }
+        }
+    }
+
+    private func sampleModelRAMUsage() {
+        Task.detached(priority: .utility) { [weak self] in
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/ps")
+            process.arguments = ["-axo", "rss,command"]
+            let pipe = Pipe()
+            process.standardOutput = pipe
+            process.standardError = Pipe()
+            do {
+                try process.run()
+                let data = pipe.fileHandleForReading.readDataToEndOfFile()
+                process.waitUntilExit()
+                guard let output = String(data: data, encoding: .utf8) else { return }
+                var totalRSSKB: Double = 0
+                for line in output.split(separator: "\n") {
+                    if line.contains("mlx_lm.server") {
+                        let trimmed = line.trimmingCharacters(in: .whitespaces)
+                        if let firstToken = trimmed.split(whereSeparator: { $0.isWhitespace }).first,
+                           let kb = Double(firstToken) {
+                            totalRSSKB += kb
+                        }
+                    }
+                }
+                let formatted = totalRSSKB > 0 ? String(format: "%.1f GB", totalRSSKB / 1_048_576.0) : "—"
+                await MainActor.run { [weak self] in
+                    self?.modelRAMUsageText = formatted
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.modelRAMUsageText = "—"
+                }
+            }
+        }
+    }
+
+    func recalculateContextTokens(from apiMessages: [[String: String]]? = nil) {
+        let msgs: [[String: String]]
+        if let provided = apiMessages {
+            msgs = provided
+        } else {
+            let latestPrompt = messages.last(where: { $0.role == .user && !$0.isCommandFeedback })?.content ?? ""
+            let expert = LLMClient.ExpertRouter.classify(prompt: latestPrompt, mode: mode)
+            msgs = buildAPIMessages(expertProfile: expert, allowLiveSummaryTrigger: false)
+        }
+        let totalChars = msgs.reduce(0) { $0 + ($1["content"]?.count ?? 0) }
+        estimatedContextTokens = totalChars / 4
+    }
+
+    func summarizeAndCleanContext() async {
+        guard !isCleaningContext else { return }
+        if isGenerating {
+            stopGeneration()
+        }
+        isCleaningContext = true
+        defer { isCleaningContext = false }
+
+        let items = substantiveConversationMessages()
+        if !items.isEmpty {
+            let provider = selectedProvider
+            let apiKey = KeychainService.loadAPIKey(account: provider.keychainAccount)
+            let topic = projectURL?.lastPathComponent ?? deriveTopic(from: items)
+            let stackTag = projectURL != nil ? detectedStack?.shortTag : nil
+            let existingLive = liveSessionSummary.trimmingCharacters(in: .whitespacesAndNewlines)
+            let messagesForSummary = existingLive.isEmpty ? items : Array(items.suffix(6))
+
+            if let bullets = try? await llmClient.summarizeConversation(
+                provider: provider,
+                apiKey: apiKey,
+                messages: messagesForSummary,
+                projectName: stackTag.flatMap { $0.isEmpty ? nil : "\(topic) (\($0))" } ?? topic,
+                existingSummary: existingLive.isEmpty ? nil : existingLive,
+                maxBullets: 6,
+                timeoutInterval: 25
+            ) {
+                liveSessionSummary = bullets
+                lastSummarizedFingerprint = conversationFingerprint(items)
+                sessionSummaries = memoryService.appendSummary(topic: topic, stackTag: stackTag, bullets: bullets)
+                archivedSummaryCount = memoryService.archivedSummaryCount()
+            }
+        }
+
+        // Purge all raw `[TOOL RESULT]` messages and keep only the latest 2 messages
+        let cleaned = messages.filter { msg in
+            let trimmed = msg.content.trimmingCharacters(in: .whitespacesAndNewlines)
+            return !trimmed.hasPrefix("[TOOL RESULT]") && msg.modelLabel != "ThinkCode Studio"
+        }
+        messages = Array(cleaned.suffix(2))
+        if messages.isEmpty {
+            seedWelcomeMessage()
+        }
+        lastLiveSummarizedCount = 0
+        saveCurrentSessionToDisk()
+        recalculateContextTokens()
+        showBanner("Context cleaned & checkpoint saved (\(formattedContextTokens))", kind: .success, autoDismiss: 2.8)
     }
 
     private func seedWelcomeMessage() {
@@ -225,9 +358,24 @@ final class WorkspaceViewModel: ObservableObject {
         }
     }
 
-    func openProject(at url: URL, autoAllowReads: Bool) {
+    func openProject(at url: URL, autoAllowReads: Bool, resetSession: Bool = true) {
         if let current = projectURL, current.standardizedFileURL != url.standardizedFileURL {
-            triggerBackgroundSummaryIfNeeded()
+            if resetSession {
+                stopGeneration()
+                saveCurrentSessionToDisk()
+                triggerBackgroundSummaryIfNeeded()
+                messages.removeAll()
+                currentSessionTitle = nil
+                liveSessionSummary = ""
+                lastLiveSummarizedCount = 0
+                lastSummarizedFingerprint = nil
+                currentSessionID = UUID()
+                rightPaneMode = .editor
+                seedWelcomeMessage()
+                refreshSavedChatSessions()
+            } else {
+                triggerBackgroundSummaryIfNeeded()
+            }
         }
         let granted = bookmarkService.beginAccessing(url)
         projectURL = url
@@ -615,10 +763,13 @@ final class WorkspaceViewModel: ObservableObject {
         messages.removeAll()
         currentSessionID = UUID()
         currentSessionTitle = nil
+        liveSessionSummary = ""
+        lastLiveSummarizedCount = 0
         lastSummarizedFingerprint = nil
         rightPaneMode = .editor
         seedWelcomeMessage()
         refreshSavedChatSessions()
+        recalculateContextTokens()
     }
 
     // MARK: - Persistent Chat Session History
@@ -665,11 +816,13 @@ final class WorkspaceViewModel: ObservableObject {
            projectURL?.standardizedFileURL.path != URL(fileURLWithPath: savedPath).standardizedFileURL.path {
             let targetURL = URL(fileURLWithPath: savedPath, isDirectory: true)
             let savedAutoAllow = recentProjects.first(where: { $0.path == targetURL.standardizedFileURL.path })?.autoAllowReads ?? false
-            openProject(at: targetURL, autoAllowReads: savedAutoAllow)
+            openProject(at: targetURL, autoAllowReads: savedAutoAllow, resetSession: false)
         }
 
         currentSessionID = session.id
         currentSessionTitle = session.title
+        liveSessionSummary = ""
+        lastLiveSummarizedCount = 0
         messages = chatHistoryService.toChatMessages(session.messages)
         rightPaneMode = .editor
         lastSummarizedFingerprint = nil
@@ -683,6 +836,8 @@ final class WorkspaceViewModel: ObservableObject {
             messages.removeAll()
             currentSessionID = UUID()
             currentSessionTitle = nil
+            liveSessionSummary = ""
+            lastLiveSummarizedCount = 0
             lastSummarizedFingerprint = nil
             seedWelcomeMessage()
         }
@@ -752,6 +907,8 @@ final class WorkspaceViewModel: ObservableObject {
         let apiKey = KeychainService.loadAPIKey(account: provider.keychainAccount)
         let topic = projectURL?.lastPathComponent ?? deriveTopic(from: items)
         let stackTag = projectURL != nil ? detectedStack?.shortTag : nil
+        let existingLive = liveSessionSummary.trimmingCharacters(in: .whitespacesAndNewlines)
+        let messagesForSummary = existingLive.isEmpty ? items : Array(items.suffix(6))
         let client = self.llmClient
 
         Task.detached(priority: .utility) { [weak self] in
@@ -759,8 +916,10 @@ final class WorkspaceViewModel: ObservableObject {
                 let bullets = try await client.summarizeConversation(
                     provider: provider,
                     apiKey: apiKey,
-                    messages: items,
+                    messages: messagesForSummary,
                     projectName: stackTag.flatMap { $0.isEmpty ? nil : "\(topic) (\($0))" } ?? topic,
+                    existingSummary: existingLive.isEmpty ? nil : existingLive,
+                    maxBullets: 6,
                     timeoutInterval: 20
                 )
                 await MainActor.run { [weak self] in
@@ -785,13 +944,17 @@ final class WorkspaceViewModel: ObservableObject {
         let apiKey = KeychainService.loadAPIKey(account: provider.keychainAccount)
         let topic = projectURL?.lastPathComponent ?? deriveTopic(from: items)
         let stackTag = projectURL != nil ? detectedStack?.shortTag : nil
+        let existingLive = liveSessionSummary.trimmingCharacters(in: .whitespacesAndNewlines)
+        let messagesForSummary = existingLive.isEmpty ? items : Array(items.suffix(6))
 
         // Bound quit wait time strictly to 3.5 seconds so quitting never hangs
         if let bullets = try? await llmClient.summarizeConversation(
             provider: provider,
             apiKey: apiKey,
-            messages: items,
+            messages: messagesForSummary,
             projectName: stackTag.flatMap { $0.isEmpty ? nil : "\(topic) (\($0))" } ?? topic,
+            existingSummary: existingLive.isEmpty ? nil : existingLive,
+            maxBullets: 6,
             timeoutInterval: 3.5
         ) {
             sessionSummaries = memoryService.appendSummary(topic: topic, stackTag: stackTag, bullets: bullets)
@@ -812,13 +975,17 @@ final class WorkspaceViewModel: ObservableObject {
         let apiKey = KeychainService.loadAPIKey(account: provider.keychainAccount)
         let topic = projectURL?.lastPathComponent ?? deriveTopic(from: items)
         let stackTag = projectURL != nil ? detectedStack?.shortTag : nil
+        let existingLive = liveSessionSummary.trimmingCharacters(in: .whitespacesAndNewlines)
+        let messagesForSummary = existingLive.isEmpty ? items : Array(items.suffix(6))
 
         do {
             let bullets = try await llmClient.summarizeConversation(
                 provider: provider,
                 apiKey: apiKey,
-                messages: items,
+                messages: messagesForSummary,
                 projectName: stackTag.flatMap { $0.isEmpty ? nil : "\(topic) (\($0))" } ?? topic,
+                existingSummary: existingLive.isEmpty ? nil : existingLive,
+                maxBullets: 6,
                 timeoutInterval: 30
             )
             lastSummarizedFingerprint = conversationFingerprint(items)
@@ -857,7 +1024,55 @@ final class WorkspaceViewModel: ObservableObject {
         isGenerating = false
     }
 
-    private func buildAPIMessages() -> [[String: String]] {
+    private func updateLiveSessionSummaryIfNeeded(allRelevant: [ChatMessage]) {
+        let windowSize = 6
+        let overflowCount = allRelevant.count - windowSize
+        guard overflowCount > lastLiveSummarizedCount, !isUpdatingLiveSummary else { return }
+
+        let newlyTrimmed = Array(allRelevant[lastLiveSummarizedCount ..< overflowCount])
+            .map { ["role": $0.role.rawValue, "content": $0.content] }
+        guard !newlyTrimmed.isEmpty else { return }
+
+        isUpdatingLiveSummary = true
+        let targetCount = overflowCount
+        let expectedSessionID = currentSessionID
+        let provider = selectedProvider
+        let apiKey = KeychainService.loadAPIKey(account: provider.keychainAccount)
+        let topic = projectURL?.lastPathComponent
+        let existing = liveSessionSummary.trimmingCharacters(in: .whitespacesAndNewlines)
+        let client = self.llmClient
+
+        Task.detached(priority: .utility) { [weak self] in
+            defer {
+                Task { @MainActor [weak self] in
+                    self?.isUpdatingLiveSummary = false
+                }
+            }
+            do {
+                let merged = try await client.summarizeConversation(
+                    provider: provider,
+                    apiKey: apiKey,
+                    messages: newlyTrimmed,
+                    projectName: topic,
+                    existingSummary: existing.isEmpty ? nil : existing,
+                    maxBullets: 6,
+                    timeoutInterval: 20
+                )
+                await MainActor.run { [weak self] in
+                    guard let self, self.currentSessionID == expectedSessionID else { return }
+                    self.liveSessionSummary = merged
+                    self.lastLiveSummarizedCount = max(self.lastLiveSummarizedCount, targetCount)
+                }
+            } catch {
+                // Silent if offline or busy
+            }
+        }
+    }
+
+    private func buildAPIMessages(
+        expertProfile: LLMClient.ExpertProfile,
+        allowLiveSummaryTrigger: Bool = true
+    ) -> [[String: String]] {
         let projectSummary = projectURL.map { FileSystemService.projectSummary(rootURL: $0, maxEntries: 90) }
         let rules = memoryService.loadUserRules()
         let recentMemory = memoryService.latestSummariesForPrompt(
@@ -872,17 +1087,53 @@ final class WorkspaceViewModel: ObservableObject {
             projectStructure: projectSummary,
             userRules: rules,
             recentSessionMemory: recentMemory,
-            workspaceStack: stackSummary
+            currentSessionSummary: liveSessionSummary,
+            workspaceStack: stackSummary,
+            expertProfile: expertProfile
         )
 
         var payload: [[String: String]] = [
             ["role": "system", "content": sysPrompt]
         ]
 
-        // Include recent conversation history (excluding welcome blurb with nil modeUsed)
-        let relevant = messages.filter { $0.modelLabel != "ThinkCode Studio" && $0.errorMessage == nil }
-        for msg in relevant.suffix(18) {
+        // Include recent conversation history (excluding welcome blurb, errors, and
+        // garbage-collecting raw `[TOOL RESULT]` messages from completed previous turns).
+        let relevant = messages.filter { msg in
+            guard msg.modelLabel != "ThinkCode Studio", msg.errorMessage == nil else { return false }
+            let trimmed = msg.content.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.hasPrefix("[TOOL RESULT]") { return false }
+            return true
+        }
+
+        // Roll any messages older than the last 6 verbatim turns into the compressed live summary.
+        if allowLiveSummaryTrigger && relevant.count > 6 {
+            updateLiveSessionSummaryIfNeeded(allRelevant: relevant)
+        }
+
+        for msg in relevant.suffix(6) {
             var body = msg.content
+            // Leave a crisp 1-line breadcrumb for completed turns whose raw [TOOL RESULT] was garbage-collected
+            if msg.role == .assistant {
+                var completedParts: [String] = []
+                if !msg.toolActivities.isEmpty {
+                    let labels = msg.toolActivities.map(\.pillLabel).joined(separator: ", ")
+                    completedParts.append(labels)
+                }
+                for action in msg.actions where action.status != .pending {
+                    let statusTag = action.status.rawValue
+                    if let path = action.path {
+                        completedParts.append("\(action.title) \(path) (\(statusTag))")
+                    } else if let cmd = action.command {
+                        completedParts.append("ran `\(cmd)` (\(statusTag))")
+                    }
+                }
+                if !completedParts.isEmpty {
+                    let breadcrumb = "[Completed action: \(completedParts.joined(separator: "; "))]"
+                    body = body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        ? breadcrumb
+                        : "\(breadcrumb)\n\(body)"
+                }
+            }
             if msg.role == .user && !msg.attachedFiles.isEmpty {
                 var fileBlocks = "\n\nAttached Context Files:\n"
                 for file in msg.attachedFiles {
@@ -907,6 +1158,8 @@ final class WorkspaceViewModel: ObservableObject {
         let activeEffort = thinkingEffort
         let rootURL = projectURL
         let maxToolSteps = 8
+        let latestUserPrompt = messages.last(where: { $0.role == .user && !$0.isCommandFeedback })?.content ?? ""
+        let activeExpert = LLMClient.ExpertRouter.classify(prompt: latestUserPrompt, mode: activeMode)
 
         let assistantMsg = ChatMessage(
             role: .assistant,
@@ -922,15 +1175,18 @@ final class WorkspaceViewModel: ObservableObject {
         let messageID = assistantMsg.id
         isGenerating = true
 
-        var turnMessages = buildAPIMessages()
+        var turnMessages = buildAPIMessages(expertProfile: activeExpert)
+        recalculateContextTokens(from: turnMessages)
         startThinkingTimer(for: messageID)
 
         streamTask = Task { [weak self] in
             guard let self else { return }
             var toolStepsUsed = 0
+            var executedToolKeys: Set<String> = []
             var didExecuteAnyReadOnlyTool = false
             var sentEmptyAnswerNudge = false
             var stallNudgesSent = 0
+            var didAutoDispatch = false
             var committedThinking = ""
             var finalPendingActions: [ProposedAction] = []
             var autoReadURLs: [URL] = []
@@ -994,17 +1250,24 @@ final class WorkspaceViewModel: ObservableObject {
                                     self.finishThinkingPhase(at: idx)
                                 }
                                 currentStepText += split.content
-                                // Hide live `TOOL_CALL: {...}` lines from visible draft while streaming
-                                let displayDraft = currentStepText.replacingOccurrences(
-                                    of: #"TOOL_CALL\s*:[^\n]*"#,
-                                    with: "",
-                                    options: [.regularExpression, .caseInsensitive]
-                                ).trimmingCharacters(in: .whitespacesAndNewlines)
+                                // Hide live ` ```tool ... ``` ` and legacy `TOOL_CALL: {...}` blocks while streaming
+                                let displayDraft = currentStepText
+                                    .replacingOccurrences(
+                                        of: #"```tool[ \t]*\r?\n[\s\S]*?(?:```|$)"#,
+                                        with: "",
+                                        options: [.regularExpression, .caseInsensitive]
+                                    )
+                                    .replacingOccurrences(
+                                        of: #"TOOL_CALL\s*:[^\n]*"#,
+                                        with: "",
+                                        options: [.regularExpression, .caseInsensitive]
+                                    )
+                                    .trimmingCharacters(in: .whitespacesAndNewlines)
                                 self.messages[idx].content = displayDraft
 
-                                // Stop stream right after a complete plain-text read-only `TOOL_CALL: {...}` line finishes
+                                // Stop stream right after a complete read-only tool call finishes
                                 // Check `currentStepText` (NOT `stepRawBuffer`) so thinking blocks never trigger early stop!
-                                if delta.contentDelta.contains("\n") || delta.contentDelta.contains("}") {
+                                if delta.contentDelta.contains("\n") || delta.contentDelta.contains("`") || delta.contentDelta.contains("}") {
                                     if ActionBlockParser.findCompletedPlainReadOnlyToolCall(in: currentStepText, mode: activeMode) {
                                         stopStreamForReadOnlyTool = true
                                     }
@@ -1044,13 +1307,29 @@ final class WorkspaceViewModel: ObservableObject {
                     )
 
                     let cleanStepText = extracted.cleanText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    var resolvedToolCalls = extracted.toolCalls
+                    var resolvedActions = extracted.actions
+
+                    // Rescue fallback: if Inkling 2 Mini wrote a ```tool / TOOL_CALL: / ||tool_call|| block
+                    // inside `<|content_thinking|>` and forgot to repeat it in visible text, rescue & execute it!
+                    if resolvedToolCalls.isEmpty && !currentStepThinking.isEmpty {
+                        let rescued = ActionBlockParser.extract(
+                            from: currentStepThinking,
+                            mode: activeMode
+                        )
+                        if !rescued.toolCalls.isEmpty || !rescued.actions.isEmpty {
+                            resolvedToolCalls = rescued.toolCalls
+                            resolvedActions = rescued.actions
+                        }
+                    }
+
                     if let idx = self.messages.firstIndex(where: { $0.id == messageID }) {
                         self.messages[idx].content = cleanStepText
                     }
 
                     // Partition read-only auto-runnable tools vs approval-gated actions
-                    let autoRunnable = extracted.toolCalls.filter { $0.isReadOnlyAutoRunnable }
-                    let approvalActions = self.buildProposedActions(from: extracted.actions, autoReadURLs: &autoReadURLs)
+                    var autoRunnable = resolvedToolCalls.filter { $0.isReadOnlyAutoRunnable }
+                    let approvalActions = self.buildProposedActions(from: resolvedActions, autoReadURLs: &autoReadURLs)
 
                     // Collect any approval-gated actions (Code Mode edits/commands, or whole-file read prompts)
                     if !approvalActions.isEmpty {
@@ -1058,40 +1337,46 @@ final class WorkspaceViewModel: ObservableObject {
                     }
 
                     // If zero tool calls came back:
-                    // 1) Anti-stall safeguard: if the model promised to pull/search/check/read code
-                    //    without emitting a `<tool_call>`, reset step buffer & send a hidden retry nudge.
-                    // 2) ONLY send "without calling more tools" if step == maxToolSteps (8) OR if the
-                    //    model returned zero tool calls AND zero visible prose after read-only tools ran.
+                    // 1) Allow at most ONE retry nudge if short (<240 chars) or hesitation phrase detected.
+                    // 2) Studio Smart Auto-Dispatch Fallback: if still zero tool calls after that 1 retry,
+                    //    extract mentioned filenames/CamelCase symbols from the user's prompt and run them
+                    //    automatically on the model's behalf (or list_project_files if none mentioned).
                     if autoRunnable.isEmpty {
                         let looksStalled = Self.looksLikeUnfulfilledToolPromise(cleanStepText)
 
                         if rootURL != nil
                             && approvalActions.isEmpty
-                            && stallNudgesSent < 1
                             && toolStepsUsed < maxToolSteps
+                            && stallNudgesSent < 1
                             && looksStalled {
                             stallNudgesSent += 1
-                            // Completely reset active assistant draft text & thinking so nothing duplicates
                             if let idx = self.messages.firstIndex(where: { $0.id == messageID }) {
                                 self.messages[idx].content = ""
                                 self.messages[idx].thinkingContent = committedThinking
                             }
                             turnMessages.append(["role": "assistant", "content": cleanStepText])
-                            let hintExample = didExecuteAnyReadOnlyTool
-                                ? "TOOL_CALL: {\"name\": \"read_file_range\", \"args\": {\"path\": \"relative/path/to/file\", \"start_line\": 1, \"end_line\": 150}}"
-                                : "TOOL_CALL: {\"name\": \"search_code\", \"args\": {\"query\": \"symbol_or_keyword\"}}"
                             turnMessages.append([
                                 "role": "user",
-                                "content": """
-                                Output the plain-text TOOL_CALL line now to run the search or read. Zero filler, zero angle brackets.
-                                Example:
-                                \(hintExample)
-                                """
+                                "content": "STOP writing prose. Output ONLY the ```tool fenced block right now (e.g. search_code :: <symbol> or read_file_range :: <file> :: 1 :: 120)."
                             ])
                             continue
-                        }
-
-                        if didExecuteAnyReadOnlyTool
+                        } else if rootURL != nil
+                            && approvalActions.isEmpty
+                            && !didAutoDispatch
+                            && !didExecuteAnyReadOnlyTool
+                            && toolStepsUsed < maxToolSteps
+                            && stallNudgesSent >= 1
+                            && (looksStalled || cleanStepText.count < 240) {
+                            didAutoDispatch = true
+                            let dispatched = Self.buildAutoDispatchCalls(
+                                from: latestUserPrompt,
+                                flatFiles: self.flatFiles,
+                                projectURL: rootURL
+                            )
+                            if !dispatched.isEmpty {
+                                autoRunnable = dispatched
+                            }
+                        } else if didExecuteAnyReadOnlyTool
                             && cleanStepText.isEmpty
                             && approvalActions.isEmpty
                             && !sentEmptyAnswerNudge {
@@ -1103,18 +1388,20 @@ final class WorkspaceViewModel: ObservableObject {
                             continue
                         }
 
-                        // Final step — commit step thinking cleanly
-                        let trimmedStepThinking = currentStepThinking.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !trimmedStepThinking.isEmpty {
-                            committedThinking = committedThinking.isEmpty
-                                ? trimmedStepThinking
-                                : committedThinking + "\n\n---\n\n" + trimmedStepThinking
+                        if autoRunnable.isEmpty {
+                            // Final step — commit step thinking cleanly and hard-stop the loop
+                            let trimmedStepThinking = currentStepThinking.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !trimmedStepThinking.isEmpty {
+                                committedThinking = committedThinking.isEmpty
+                                    ? trimmedStepThinking
+                                    : committedThinking + "\n\n---\n\n" + trimmedStepThinking
+                            }
+                            if let idx = self.messages.firstIndex(where: { $0.id == messageID }) {
+                                self.messages[idx].thinkingContent = committedThinking
+                                self.messages[idx].content = cleanStepText
+                            }
+                            break
                         }
-                        if let idx = self.messages.firstIndex(where: { $0.id == messageID }) {
-                            self.messages[idx].thinkingContent = committedThinking
-                            self.messages[idx].content = cleanStepText
-                        }
-                        break
                     }
 
                     // Stop if step budget exhausted or no project folder is open
@@ -1152,6 +1439,13 @@ final class WorkspaceViewModel: ObservableObject {
                         }
                         toolStepsUsed += 1
 
+                        let callSignature = Self.canonicalToolSignature(for: call)
+                        if executedToolKeys.contains(callSignature.key) {
+                            toolResultsForModel.append("[ALREADY EXECUTED ABOVE — do not repeat this call. Move to the next step or write your final answer.]")
+                            continue
+                        }
+                        executedToolKeys.insert(callSignature.key)
+
                         let initialLabel = self.runningToolLabel(for: call)
                         let activity = ToolActivity(
                             toolName: call.canonicalName,
@@ -1184,26 +1478,7 @@ final class WorkspaceViewModel: ObservableObject {
 
                     // Echo exact plain-text `TOOL_CALL: {...}` lines + feed compact results back WITH full tool-calling allowed
                     // for steps 1...7; ONLY tell the model to stop calling tools once step == maxToolSteps (8).
-                    let echoedCalls = autoRunnable.map { call -> String in
-                        let payload: [String: Any]
-                        switch call {
-                        case .searchCode(let query, let pattern):
-                            var args: [String: Any] = ["query": query]
-                            if let pattern, !pattern.isEmpty { args["file_pattern"] = pattern }
-                            payload = ["name": "search_code", "args": args]
-                        case .listProjectFiles(let dir, let depth):
-                            payload = ["name": "list_project_files", "args": ["directory": dir ?? ".", "max_depth": depth]]
-                        case .readFileRange(let path, let start, let end):
-                            payload = ["name": "read_file_range", "args": ["path": path, "start_line": start, "end_line": end ?? (start + 150)]]
-                        default:
-                            payload = ["name": call.canonicalName, "args": [String: Any]()]
-                        }
-                        if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
-                           let json = String(data: data, encoding: .utf8) {
-                            return "TOOL_CALL: \(json)"
-                        }
-                        return "TOOL_CALL: {\"name\": \"\(call.canonicalName)\", \"args\": {}}"
-                    }.joined(separator: "\n")
+                    let echoedCalls = autoRunnable.map { Self.canonicalToolSignature(for: $0).echoedLine }.joined(separator: "\n")
                     let assistantStub = cleanStepText.isEmpty ? echoedCalls : cleanStepText + "\n" + echoedCalls
                     turnMessages.append(["role": "assistant", "content": assistantStub])
 
@@ -1214,11 +1489,15 @@ final class WorkspaceViewModel: ObservableObject {
                             "role": "user",
                             "content": "[TOOL RESULT]\n\n" + toolResultsForModel.joined(separator: "\n\n---\n\n") + "\n\nNow provide a clear, complete explanation to the user based on the tool results above without calling more tools."
                         ])
+                        recalculateContextTokens(from: turnMessages)
+                        continue
                     } else {
                         turnMessages.append([
                             "role": "user",
-                            "content": "[TOOL RESULT]\n\n" + toolResultsForModel.joined(separator: "\n\n---\n\n") + "\n\n(Step \(toolStepsUsed)/\(maxToolSteps). You have \(remainingSteps) more tool step(s) available. Output another plain-text `TOOL_CALL: {...}` line like `read_file_range` if you need exact file contents, or write your complete final explanation directly.)"
+                            "content": "[TOOL RESULT]\n\n" + toolResultsForModel.joined(separator: "\n\n---\n\n") + "\n\n[NEXT STEP: If you have enough info, write your final answer now (or emit edit_file/write_file/run_command in a ```tool block if action is needed). Otherwise emit ONE ```tool block in your visible response now with zero filler.]"
                         ])
+                        recalculateContextTokens(from: turnMessages)
+                        continue
                     }
                 }
 
@@ -1247,6 +1526,7 @@ final class WorkspaceViewModel: ObservableObject {
             self.isGenerating = false
             self.streamTask = nil
             self.saveCurrentSessionToDisk()
+            self.recalculateContextTokens()
 
             // If user opted in to auto-allow whole-file <read_file> prompts, follow up automatically
             if !Task.isCancelled && !autoReadURLs.isEmpty && !self.isGenerating {
@@ -1255,10 +1535,97 @@ final class WorkspaceViewModel: ObservableObject {
         }
     }
 
-    /// Detects short local-model teaser responses that promise to inspect code without emitting a `<tool_call>`.
+    private static func canonicalToolSignature(for call: ParsedToolKind) -> (key: String, echoedLine: String) {
+        let args: [String: Any]
+        let echoedLine: String
+        switch call {
+        case .searchCode(let query, let pattern):
+            var dict: [String: Any] = ["query": query]
+            if let pattern, !pattern.isEmpty { dict["file_pattern"] = pattern }
+            args = dict
+            echoedLine = "```tool\nsearch_code :: \(query)\n```"
+        case .listProjectFiles(let dir, let depth):
+            let d = dir ?? "."
+            args = ["directory": d, "max_depth": depth]
+            echoedLine = "```tool\nlist_project_files :: \(d) :: \(depth)\n```"
+        case .readFileRange(let path, let start, let end):
+            let e = end ?? (start + 150)
+            args = ["path": path, "start_line": start, "end_line": e]
+            echoedLine = "```tool\nread_file_range :: \(path) :: \(start) :: \(e)\n```"
+        default:
+            args = [:]
+            echoedLine = "```tool\n\(call.canonicalName)\n```"
+        }
+        let sortedArgsJSON: String
+        if let data = try? JSONSerialization.data(withJSONObject: args, options: [.sortedKeys]),
+           let json = String(data: data, encoding: .utf8) {
+            sortedArgsJSON = json
+        } else {
+            sortedArgsJSON = "{}"
+        }
+        return ("\(call.canonicalName)|\(sortedArgsJSON)", echoedLine)
+    }
+
+    /// Extracts mentioned filenames and CamelCase symbols from a user prompt for Studio Smart Auto-Dispatch.
+    private static func buildAutoDispatchCalls(
+        from prompt: String,
+        flatFiles: [FileNode],
+        projectURL: URL?
+    ) -> [ParsedToolKind] {
+        var calls: [ParsedToolKind] = []
+        var seenPaths: Set<String> = []
+        var seenQueries: Set<String> = []
+
+        // 1. Match mentioned source/config filenames (e.g. LLMClient.swift, README.md, package.json)
+        let filePattern = #"\b([A-Za-z0-9_.\-]+\.(?:swift|ts|tsx|js|jsx|py|rs|go|md|json|toml|yaml|yml))\b"#
+        if let regex = try? NSRegularExpression(pattern: filePattern) {
+            let ns = prompt as NSString
+            let matches = regex.matches(in: prompt, range: NSRange(location: 0, length: ns.length))
+            for match in matches {
+                let token = ns.substring(with: match.range(at: 1))
+                let lower = token.lowercased()
+                if let matched = flatFiles.first(where: {
+                    $0.name.lowercased() == lower ||
+                    $0.relativePath(from: projectURL).lowercased().hasSuffix("/" + lower)
+                }) {
+                    let rel = matched.relativePath(from: projectURL)
+                    if seenPaths.insert(rel).inserted {
+                        calls.append(.readFileRange(path: rel, startLine: 1, endLine: 120))
+                    }
+                }
+                if calls.count >= 3 { break }
+            }
+        }
+
+        // 2. Match CamelCase symbol names (e.g. ExpertRouter, MemoryService, WorkspaceViewModel)
+        if calls.count < 3 {
+            let symbolPattern = #"\b([A-Z][a-z]+[A-Z][A-Za-z0-9]*)\b"#
+            if let regex = try? NSRegularExpression(pattern: symbolPattern) {
+                let ns = prompt as NSString
+                let matches = regex.matches(in: prompt, range: NSRange(location: 0, length: ns.length))
+                for match in matches {
+                    let sym = ns.substring(with: match.range(at: 1))
+                    if !seenQueries.contains(sym) && !seenPaths.contains(where: { $0.contains(sym) }) {
+                        seenQueries.insert(sym)
+                        calls.append(.searchCode(query: sym, filePattern: nil))
+                    }
+                    if calls.count >= 3 { break }
+                }
+            }
+        }
+
+        // 3. Fallback: list project layout if nothing specific was mentioned
+        if calls.isEmpty {
+            calls.append(.listProjectFiles(directory: ".", maxDepth: 2))
+        }
+
+        return calls
+    }
+
+    /// Detects short local-model teaser responses that promise to inspect code without emitting a ` ```tool ` block.
     private static func looksLikeUnfulfilledToolPromise(_ text: String) -> Bool {
         let lower = text.lowercased()
-        guard !lower.isEmpty, lower.count <= 260 else { return false }
+        guard !lower.isEmpty, lower.count < 240 else { return false }
         let phrases = [
             "let me pull",
             "let me search",
@@ -1278,7 +1645,18 @@ final class WorkspaceViewModel: ObservableObject {
             "i will check",
             "i will read",
             "i will inspect",
-            "actually emit the tool call"
+            "actually emit the tool call",
+            "ground myself",
+            "actual files",
+            "peek at",
+            "look at the files",
+            "look at",
+            "inspect the",
+            "inspect",
+            "files first",
+            "trace",
+            "check",
+            "read"
         ]
         return phrases.contains { lower.contains($0) }
     }

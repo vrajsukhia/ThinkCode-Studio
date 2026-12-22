@@ -6,47 +6,6 @@ struct ChatStreamView: View {
     @State private var isComposerFocused = false
     @State private var composerHeight: CGFloat = 36
 
-    private var displayGroups: [ChatDisplayGroup] {
-        var groups: [ChatDisplayGroup] = []
-        var activeAssistantSteps: [ChatMessage] = []
-        var activeCommandFeedbacks: [ChatMessage] = []
-
-        func flushAssistantTurn() {
-            guard !activeAssistantSteps.isEmpty else {
-                for fb in activeCommandFeedbacks {
-                    groups.append(.standaloneFeedback(fb))
-                }
-                activeCommandFeedbacks.removeAll()
-                return
-            }
-            groups.append(
-                .assistantTurn(
-                    UnifiedAssistantTurn(
-                        steps: activeAssistantSteps,
-                        commandFeedbacks: activeCommandFeedbacks
-                    )
-                )
-            )
-            activeAssistantSteps.removeAll()
-            activeCommandFeedbacks.removeAll()
-        }
-
-        for msg in vm.messages {
-            if msg.role == .user {
-                if msg.isCommandFeedback {
-                    activeCommandFeedbacks.append(msg)
-                } else {
-                    flushAssistantTurn()
-                    groups.append(.user(msg))
-                }
-            } else {
-                activeAssistantSteps.append(msg)
-            }
-        }
-        flushAssistantTurn()
-        return groups
-    }
-
     @Environment(\.colorScheme) private var colorScheme
 
     private var activeActionCards: [ProposedAction] {

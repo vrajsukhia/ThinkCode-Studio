@@ -219,6 +219,37 @@ struct ContentView: View {
             }
         }
 
+        // Live Context Token & Model RAM Pill + Clean Context Button
+        ToolbarItemGroup(placement: .primaryAction) {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(vm.telemetryTintColor)
+                    .frame(width: 6, height: 6)
+                Text("\(vm.formattedContextTokens) · \(vm.modelRAMUsageText)")
+                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                    .foregroundStyle(vm.telemetryTintColor)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(Capsule().fill(vm.telemetryTintColor.opacity(0.11)))
+            .help("Active prompt context size (estimated from characters ÷ 4) and live mlx_lm.server RSS RAM usage. Green <10k · Amber 10k–16k · Red >16k.")
+
+            Button {
+                Task { await vm.summarizeAndCleanContext() }
+            } label: {
+                if vm.isCleaningContext {
+                    ProgressView()
+                        .controlSize(.small)
+                } else {
+                    Image(systemName: "sparkles")
+                        .foregroundStyle(vm.estimatedContextTokens >= 10_000 ? vm.telemetryTintColor : Color.secondary)
+                }
+            }
+            .disabled(vm.isCleaningContext)
+            .help("Summarize & Clean Context (save checkpoint to session_summaries.md, purge raw tool outputs & older turns)")
+        }
+
         // Model Switcher Dropdown
         ToolbarItem(placement: .primaryAction) {
             Menu {

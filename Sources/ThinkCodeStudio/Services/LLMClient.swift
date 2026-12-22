@@ -580,7 +580,10 @@ enum ActionBlockParser {
             return ""
         }
 
-        // 2b. Extract fenced ```tool_call ... ``` JSON blocks (and remove empty leftover fences)
+        // 2b. Extract fenced ```tool ... ``` blocks (compact `tool_name :: arg1 :: arg2` syntax)
+        //     and legacy fenced ```tool_call ... ``` JSON blocks (removing empty leftover fences).
+        remaining = extractFencedToolBlocks(from: remaining, mode: mode, onParsed: appendParsedIfUnique)
+
         remaining = replaceMatches(
             in: remaining,
             pattern: #"```tool_call\s*([\s\S]*?)```"#,
@@ -588,7 +591,7 @@ enum ActionBlockParser {
         ) { match, source in
             let body = (capture(1, match, in: source) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             if !body.isEmpty {
-                // Handle newline-separated JSON calls inside one fence
+                // Handle JSON calls inside ```tool_call ... ```
                 if body.hasPrefix("{") {
                     let raw = RawToolInvocation(id: "fenced-tool-\(UUID().uuidString.prefix(8))", name: "", rawJSON: body)
                     if let parsed = parseRawToolCall(raw, mode: mode) {
@@ -619,7 +622,7 @@ enum ActionBlockParser {
             options: [.caseInsensitive]
         ) { _, _ in "" }
 
-        // 3b. Extract plain-text `TOOL_CALL: {...}` lines (zero angle-bracket tokenizer collisions)
+        // 3b. Extract plain-text `TOOL_CALL: {...}` lines as a backward-compatible fallback
         //     using a balanced-brace scanner so nested `args` objects and escaped quotes parse 100% accurately.
         remaining = extractPlainToolCallLines(from: remaining, mode: mode, onParsed: appendParsedIfUnique)
 
@@ -847,8 +850,172 @@ enum ActionBlockParser {
         return output
     }
 
+    /// Parses clean Markdown fenced ` ```tool ... ``` ` blocks using ` :: ` separators:
+    ///   `search_code :: ExpertRouter`
+    ///   `read_file_range :: README.md :: 1 :: 100`
+    ///   `list_project_files :: . :: 2`
+    ///   `edit_file :: Sources/App.swift :: old_text :: new_text` (supports multi-line bodies)
+    ///   `write_file :: Sources/Helper.swift :: file_content` (supports multi-line content)
+    ///   `run_command :: git status`
+    private static func extractFencedToolBlocks(
+        from source: String,
+        mode: WorkspaceMode,
+        onParsed: (ParsedToolKind) -> Void
+    ) -> String {
+        guard source.range(of: "```tool", options: .caseInsensitive) != nil else {
+            return source
+        }
+
+        return replaceMatches(
+            in: source,
+            pattern: #"```tool[ \t]*\r?\n([\s\S]*?)```"#,
+            options: [.caseInsensitive]
+        ) { match, original in
+            let body = trimBoundaryNewlines(capture(1, match, in: original) ?? "")
+            let trimmedBody = body.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedBody.isEmpty else { return "" }
+
+            // Handle multi-line-capable single actions (`edit_file`, `write_file`, `run_command`) first
+            if let firstSepRange = body.range(of: " :: ") {
+                let firstToken = body[..<firstSepRange.lowerBound]
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                    .lowercased()
+                let rest = String(body[firstSepRange.upperBound...])
+
+                if firstToken == "write_file" {
+                    let parts = splitByDelimiter(rest, delimiter: " :: ", maxSplits: 1)
+                    if parts.count == 2 {
+                        let path = parts[0].trimmingCharacters(in: .whitespacesAndNewlines)
+                        let content = parts[1]
+                        if !path.isEmpty {
+                            let dict: [String: Any] = ["path": path, "content": content]
+                            if let data = try? JSONSerialization.data(withJSONObject: dict),
+                               let rawJSON = String(data: data, encoding: .utf8) {
+                                let raw = RawToolInvocation(id: "fence-wf-\(UUID().uuidString.prefix(8))", name: "write_file", rawJSON: rawJSON)
+                                if let parsed = parseRawToolCall(raw, mode: mode) {
+                                    onParsed(parsed)
+                                }
+                            }
+                            return ""
+                        }
+                    }
+                } else if firstToken == "edit_file" {
+                    let parts = splitByDelimiter(rest, delimiter: " :: ", maxSplits: 2)
+                    if parts.count == 3 {
+                        let path = parts[0].trimmingCharacters(in: .whitespacesAndNewlines)
+                        let oldText = parts[1]
+                        let newText = parts[2]
+                        if !path.isEmpty {
+                            let dict: [String: Any] = ["path": path, "old_text": oldText, "new_text": newText]
+                            if let data = try? JSONSerialization.data(withJSONObject: dict),
+                               let rawJSON = String(data: data, encoding: .utf8) {
+                                let raw = RawToolInvocation(id: "fence-ef-\(UUID().uuidString.prefix(8))", name: "edit_file", rawJSON: rawJSON)
+                                if let parsed = parseRawToolCall(raw, mode: mode) {
+                                    onParsed(parsed)
+                                }
+                            }
+                            return ""
+                        }
+                    }
+                } else if firstToken == "run_command" {
+                    let cmd = rest.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !cmd.isEmpty {
+                        let dict: [String: Any] = ["command": cmd]
+                        if let data = try? JSONSerialization.data(withJSONObject: dict),
+                           let rawJSON = String(data: data, encoding: .utf8) {
+                            let raw = RawToolInvocation(id: "fence-rc-\(UUID().uuidString.prefix(8))", name: "run_command", rawJSON: rawJSON)
+                            if let parsed = parseRawToolCall(raw, mode: mode) {
+                                onParsed(parsed)
+                            }
+                        }
+                        return ""
+                    }
+                }
+            }
+
+            // Otherwise parse line-by-line (handles multiple read-only calls inside one fence)
+            let lines = body.components(separatedBy: .newlines)
+            for line in lines {
+                let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { continue }
+                let parts = splitByDelimiter(trimmed, delimiter: " :: ", maxSplits: 4)
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                guard let name = parts.first?.lowercased(), !name.isEmpty else { continue }
+
+                var dict: [String: Any] = [:]
+                switch name {
+                case "search_code":
+                    if parts.count >= 2 && !parts[1].isEmpty {
+                        dict["query"] = parts[1]
+                        if parts.count >= 3 && !parts[2].isEmpty {
+                            dict["file_pattern"] = parts[2]
+                        }
+                    }
+                case "read_file_range":
+                    if parts.count >= 2 && !parts[1].isEmpty {
+                        dict["path"] = parts[1]
+                        dict["start_line"] = parts.count >= 3 ? (Int(parts[2]) ?? 1) : 1
+                        if parts.count >= 4, let end = Int(parts[3]) {
+                            dict["end_line"] = end
+                        }
+                    }
+                case "list_project_files":
+                    dict["directory"] = (parts.count >= 2 && !parts[1].isEmpty) ? parts[1] : "."
+                    dict["max_depth"] = parts.count >= 3 ? (Int(parts[2]) ?? 2) : 2
+                case "run_command":
+                    if parts.count >= 2 && !parts[1].isEmpty {
+                        dict["command"] = parts[1...].joined(separator: " :: ")
+                    }
+                case "write_file":
+                    if parts.count >= 3 && !parts[1].isEmpty {
+                        dict["path"] = parts[1]
+                        dict["content"] = parts[2...].joined(separator: " :: ")
+                    }
+                case "edit_file":
+                    if parts.count >= 4 && !parts[1].isEmpty {
+                        dict["path"] = parts[1]
+                        dict["old_text"] = parts[2]
+                        dict["new_text"] = parts[3...].joined(separator: " :: ")
+                    }
+                default:
+                    continue
+                }
+
+                if !dict.isEmpty,
+                   let data = try? JSONSerialization.data(withJSONObject: dict),
+                   let rawJSON = String(data: data, encoding: .utf8) {
+                    let raw = RawToolInvocation(id: "fence-tool-\(UUID().uuidString.prefix(8))", name: name, rawJSON: rawJSON)
+                    if let parsed = parseRawToolCall(raw, mode: mode) {
+                        onParsed(parsed)
+                    }
+                }
+            }
+
+            return ""
+        }
+    }
+
+    private static func splitByDelimiter(_ text: String, delimiter: String, maxSplits: Int) -> [String] {
+        var result: [String] = []
+        var remainder = text[...]
+        var splits = 0
+        while splits < maxSplits, let range = remainder.range(of: delimiter) {
+            result.append(String(remainder[..<range.lowerBound]))
+            remainder = remainder[range.upperBound...]
+            splits += 1
+        }
+        result.append(String(remainder))
+        return result
+    }
+
     static func findCompletedPlainReadOnlyToolCall(in rawText: String, mode: WorkspaceMode) -> Bool {
         var found = false
+        _ = extractFencedToolBlocks(from: rawText, mode: mode) { parsed in
+            if parsed.isReadOnlyAutoRunnable {
+                found = true
+            }
+        }
+        if found { return true }
         _ = extractPlainToolCallLines(from: rawText, mode: mode) { parsed in
             if parsed.isReadOnlyAutoRunnable {
                 found = true
@@ -1030,13 +1197,73 @@ final class LLMClient {
         return tools
     }
 
+    enum ExpertProfile: String {
+        case research = "Research & Architecture Expert"
+        case builder = "Code Builder Expert"
+        case terminal = "Terminal & Git Ops Expert"
+
+        var allowedTools: [String] {
+            switch self {
+            case .research: return ["search_code", "read_file_range", "list_project_files"]
+            case .builder: return ["search_code", "read_file_range", "edit_file", "write_file"]
+            case .terminal: return ["run_command", "read_file_range"]
+            }
+        }
+    }
+
+    enum ExpertRouter {
+        /// Deterministic <1ms classifier selecting the exact focused Expert Profile for a turn.
+        static func classify(prompt: String, mode: WorkspaceMode) -> ExpertProfile {
+            guard mode == .code else { return .research }
+            let lower = prompt.lowercased()
+
+            let strongTerminalKeywords = [
+                "git", "commit", "push", "pull", "branch", "build",
+                "test", "install", "terminal", "command", "pytest", "npm ", "cargo "
+            ]
+            if matchesAny(lower, keywords: strongTerminalKeywords) {
+                return .terminal
+            }
+
+            let builderKeywords = [
+                "edit", "add", "fix", "refactor", "update", "create",
+                "write", "implement", "modify", "change", "replace", "remove", "delete", "patch"
+            ]
+            if matchesAny(lower, keywords: builderKeywords) {
+                return .builder
+            }
+
+            if matchesAny(lower, keywords: ["run"]) {
+                return .terminal
+            }
+
+            return .research
+        }
+
+        private static func matchesAny(_ text: String, keywords: [String]) -> Bool {
+            for kw in keywords {
+                if kw.contains(" ") {
+                    if text.contains(kw) { return true }
+                } else {
+                    let pattern = "\\b" + NSRegularExpression.escapedPattern(for: kw) + "\\b"
+                    if text.range(of: pattern, options: .regularExpression) != nil {
+                        return true
+                    }
+                }
+            }
+            return false
+        }
+    }
+
     func buildSystemPrompt(
         mode: WorkspaceMode,
         projectName: String?,
         projectStructure: String?,
         userRules: String? = nil,
         recentSessionMemory: String? = nil,
-        workspaceStack: String? = nil
+        currentSessionSummary: String? = nil,
+        workspaceStack: String? = nil,
+        expertProfile: ExpertProfile? = nil
     ) -> String {
         var sections: [String] = []
 
@@ -1062,9 +1289,19 @@ final class LLMClient {
             """)
         }
 
+        if let liveSummary = currentSessionSummary?.trimmingCharacters(in: .whitespacesAndNewlines), !liveSummary.isEmpty {
+            sections.append("""
+            [CURRENT SESSION SUMMARY — START TO NOW]
+            \(liveSummary)
+            """)
+        }
+
         var corePrompt = """
         You are ThinkCode Studio, a fast, precise, native macOS AI coding and architecture assistant.
         Give clear, concise, technically accurate responses with Markdown formatting and fenced code blocks.
+
+        ANTI-HALLUCINATION GROUNDING RULE:
+        Previous turns' raw file reads are garbage-collected to save memory. Session summaries track high-level goals and decisions only — NEVER guess, assume, or fabricate code details from memory. Always run `search_code` or `read_file_range` fresh to verify exact code before answering or making edits.
         """
 
         if let projectName {
@@ -1077,45 +1314,97 @@ final class LLMClient {
         sections.append(corePrompt)
         var prompt = sections.joined(separator: "\n\n")
 
-        // Place plain-text TOOL_CALL: {...} instructions at the END of the system prompt
-        // (zero angle brackets to prevent tokenizer collisions on small local MLX models).
-        switch mode {
-        case .think:
-            prompt += """
+        let activeExpert: ExpertProfile = (mode == .think) ? .research : (expertProfile ?? .research)
+        let allowedList = activeExpert.allowedTools.joined(separator: ", ")
 
-            CURRENT MODE: THINK / ARCHITECT (READ-ONLY)
+        let expertExamples: String
+        let expertRule: String
+        switch activeExpert {
+        case .research:
+            expertRule = """
             - Focus on reasoning, architecture, debugging logic, trade-offs, and planning.
-            - DO NOT call `run_command`, `write_file`, or `edit_file` in Think Mode.
-
-            TOOL CALLING RULES (CRITICAL):
-            - NEVER use angle brackets (`<tool_call>` or `<|...|>` tokens) — output a plain single line starting with `TOOL_CALL: ` followed by valid JSON!
-            - NEVER say "Let me search/pull/check the code" without IMMEDIATELY outputting the `TOOL_CALL:` line in the exact same message!
-            - Read-only inspection tools (auto-executed immediately, up to 8 steps):
-              TOOL_CALL: {"name": "search_code", "args": {"query": "MemoryService"}}
-              TOOL_CALL: {"name": "read_file_range", "args": {"path": "Sources/ThinkCodeStudio/Services/MemoryService.swift", "start_line": 1, "end_line": 150}}
-              TOOL_CALL: {"name": "list_project_files", "args": {"directory": ".", "max_depth": 3}}
-            - After outputting a `TOOL_CALL:` line, stop and wait for `[TOOL RESULT]`. Never fabricate file contents.
+            - DO NOT call `run_command`, `write_file`, or `edit_file` in this profile.
+            - Output the ` ```tool ` block immediately on line 1 with zero intro prose.
             """
-        case .code:
-            prompt += """
+            expertExamples = """
+            User: Trace how ExpertRouter works in LLMClient.swift.
+            Assistant:
+            ```tool
+            search_code :: ExpertRouter
+            ```
 
-            CURRENT MODE: CODE / BUILD
-            - Never assume edits or commands run automatically — the user reviews and approves every action card.
+            User: Summarize README.md.
+            Assistant:
+            ```tool
+            read_file_range :: README.md :: 1 :: 100
+            ```
 
-            TOOL CALLING RULES (CRITICAL):
-            - NEVER use angle brackets (`<tool_call>` or `<|...|>` tokens) — output a plain single line starting with `TOOL_CALL: ` followed by valid JSON!
-            - NEVER say "Let me search/pull/check the code" without IMMEDIATELY outputting the `TOOL_CALL:` line in the exact same message!
-            - Read-only inspection tools (auto-executed immediately, up to 8 steps):
-              TOOL_CALL: {"name": "search_code", "args": {"query": "MemoryService"}}
-              TOOL_CALL: {"name": "read_file_range", "args": {"path": "Sources/ThinkCodeStudio/Services/MemoryService.swift", "start_line": 1, "end_line": 150}}
-              TOOL_CALL: {"name": "list_project_files", "args": {"directory": ".", "max_depth": 3}}
-            - Action tools (show interactive User Approval Cards):
-              TOOL_CALL: {"name": "run_command", "args": {"command": "swift build"}}
-              TOOL_CALL: {"name": "write_file", "args": {"path": "path/to/file", "content": "..."}}
-              TOOL_CALL: {"name": "edit_file", "args": {"path": "path/to/file", "old_text": "...", "new_text": "..."}}
-            - After outputting a `TOOL_CALL:` line, stop and wait for `[TOOL RESULT]` or user approval.
+            User: Show the project structure.
+            Assistant:
+            ```tool
+            list_project_files :: . :: 2
+            ```
+            """
+        case .builder:
+            expertRule = """
+            - NEVER paste code blocks in chat as suggestions. First call `read_file_range` on the target file, then IMMEDIATELY emit an `edit_file` or `write_file` ` ```tool ` block so the user gets an interactive Diff Approval Card.
+            - Never assume edits run automatically — the user reviews and approves every Diff Card.
+            """
+            expertExamples = """
+            User: Update the timeout in NetworkService.swift.
+            Assistant:
+            ```tool
+            read_file_range :: Sources/NetworkService.swift :: 1 :: 120
+            ```
+
+            User: Replace x = 1 with x = 2 in Sources/App.swift.
+            Assistant:
+            ```tool
+            edit_file :: Sources/App.swift :: let x = 1 :: let x = 2
+            ```
+
+            User: Create Sources/Helper.swift.
+            Assistant:
+            ```tool
+            write_file :: Sources/Helper.swift :: import Foundation
+            ```
+            """
+        case .terminal:
+            expertRule = """
+            - Immediately emit a `run_command` ` ```tool ` block to inspect or execute the requested terminal/git operation without wasting turns searching the codebase.
+            - Never assume commands run automatically — the user reviews and approves every Command Card.
+            """
+            expertExamples = """
+            User: Check git status.
+            Assistant:
+            ```tool
+            run_command :: git status
+            ```
+
+            User: Read README.md lines 1 to 100.
+            Assistant:
+            ```tool
+            read_file_range :: README.md :: 1 :: 100
+            ```
             """
         }
+
+        // Place clean Markdown fenced ` ```tool ` syntax + zero-hesitation few-shot examples
+        // at the VERY END of the system prompt (zero JSON braces, quotes, or angle brackets).
+        prompt += """
+
+        ACTIVE EXPERT: \(activeExpert.rawValue.uppercased())
+        Allowed tools ONLY: \(allowedList)
+        \(expertRule)
+
+        TOOL CALLING FORMAT:
+        - Use ONLY a Markdown fenced ` ```tool ` block with ` :: ` separators (no JSON braces or angle brackets).
+        - Output the ` ```tool ` block in your visible response AFTER finishing your thinking block — never leave it only inside thinking.
+        - Few-shot examples:
+        \(expertExamples)
+
+        CRITICAL TOOL EXECUTION RULE: When you need to search, read, edit, or run a command, NEVER write conversational intros like 'I'll inspect the files first' or 'Let me check'. Output ONLY the ` ```tool ` fenced block immediately on line 1 with ZERO text before or after it.
+        """
 
         return prompt
     }
@@ -1347,6 +1636,8 @@ final class LLMClient {
         apiKey: String?,
         messages: [[String: String]],
         projectName: String?,
+        existingSummary: String? = nil,
+        maxBullets: Int = 5,
         timeoutInterval: TimeInterval = 25
     ) async throws -> String {
         guard let url = provider.chatCompletionsURL else {
@@ -1364,18 +1655,39 @@ final class LLMClient {
         }.joined(separator: "\n\n")
 
         let topicHint = projectName.map { "Project: \($0)\n\n" } ?? ""
+        let trimmedExisting = existingSummary?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let systemInstruction: String
+        let userContent: String
+        if !trimmedExisting.isEmpty {
+            systemInstruction = """
+            Merge the existing session summary with the new conversation turns into strictly at most \(maxBullets) ultra-concise markdown bullet points (`- ...`).
+            Cover: Original Goal, Key Decisions, Files Changed, and Next Step (~250 tokens max).
+            Output ONLY the bullet points — no heading, no intro, no outro.
+            """
+            userContent = """
+            \(topicHint)Existing Summary:
+            \(trimmedExisting)
+
+            New Turns:
+            \(transcript)
+            """
+        } else {
+            systemInstruction = """
+            Summarize this coding/architecture session into 3 to \(maxBullets) very concise markdown bullet points (`- ...`).
+            Capture only concrete decisions, files inspected or edited, bugs fixed, and next steps.
+            Output ONLY the bullet points — no heading, no intro, no outro.
+            """
+            userContent = "\(topicHint)Conversation:\n\(transcript)"
+        }
+
         let apiMessages: [[String: String]] = [
             [
                 "role": "system",
-                "content": """
-                Summarize this coding/architecture session into 3 to 5 very concise markdown bullet points (`- ...`).
-                Capture only concrete decisions, files inspected or edited, bugs fixed, and next steps.
-                Output ONLY the bullet points — no heading, no intro, no outro.
-                """
+                "content": systemInstruction
             ],
             [
                 "role": "user",
-                "content": "\(topicHint)Conversation:\n\(transcript)"
+                "content": userContent
             ]
         ]
 

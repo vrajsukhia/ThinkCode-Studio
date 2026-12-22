@@ -29,9 +29,12 @@ final class CheckpointService {
     private let maxCheckpointsKept = 12
     private init() {}
 
-    /// Records a pre-edit snapshot for `targetURL` grouped under `turnMessageID`.
-    /// Uses `.git/thinkcode_checkpoints/` + `git stash create` inside Git repos,
-    /// or `~/.thinkcodestudio/checkpoints/` for non-Git folders.
+    /// Saves a pre-edit snapshot for `targetURL` just before it is written to disk.
+    /// Called from `WorkspaceViewModel.acceptFileChange` when the user approves a diff —
+    /// never during streaming or generation. One snapshot is kept per file per AI turn: if the
+    /// same absolute path was already captured for `turnMessageID`, it is left untouched so the
+    /// original pre-turn state survives. Uses `.git/thinkcode_checkpoints/` +
+    /// `git stash create` inside Git repos, or `~/.thinkcodestudio/checkpoints/` otherwise.
     func recordBeforeEdit(
         targetURL: URL,
         relativePath: String,

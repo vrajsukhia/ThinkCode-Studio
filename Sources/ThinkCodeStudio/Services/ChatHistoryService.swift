@@ -185,19 +185,31 @@ final class ChatHistoryService {
             )
         }
 
-        let createdAt = substantive.first?.createdAt ?? Date()
+        let targetURL = fileURL(for: sessionID)
+        let existing = loadSession(id: sessionID)
+        let preservedCreatedAt = existing?.createdAt ?? substantive.first?.createdAt ?? Date()
+        let preservedTitle: String
+        if let existingTitle = existing?.title.trimmingCharacters(in: .whitespacesAndNewlines),
+           !existingTitle.isEmpty,
+           existingTitle != "New Chat" {
+            preservedTitle = existingTitle
+        } else {
+            let candidate = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            preservedTitle = candidate.isEmpty ? "New Chat" : candidate
+        }
+
         let session = SavedChatSession(
             id: sessionID,
-            title: title,
+            title: preservedTitle,
             projectName: projectURL?.lastPathComponent,
             projectPath: projectURL?.standardizedFileURL.path,
-            createdAt: createdAt,
+            createdAt: preservedCreatedAt,
             updatedAt: Date(),
             messages: savedMessages
         )
 
         if let data = try? encoder.encode(session) {
-            try? data.write(to: fileURL(for: sessionID), options: .atomic)
+            try? data.write(to: targetURL, options: .atomic)
         }
     }
 
