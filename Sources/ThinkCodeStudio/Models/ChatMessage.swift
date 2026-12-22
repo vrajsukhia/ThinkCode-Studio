@@ -20,10 +20,13 @@ struct AttachedFileContext: Identifiable, Hashable, Codable {
 
 enum ActionStatus: String, Codable, Equatable {
     case pending
+    case running
     case accepted
     case rejected
     case executed
     case failed
+    case stopped
+    case skipped
 }
 
 enum ActionKind: String, Codable, Equatable {
@@ -84,6 +87,11 @@ struct ProposedAction: Identifiable, Equatable {
     let proposedContent: String?
     let command: String?
     var resultSummary: String?
+    var exitCode: Int32?
+    var outputSnippet: String?
+    var startedAt: Date?
+    var durationSeconds: TimeInterval?
+    var isOutputExpanded: Bool
 
     var isNewFile: Bool {
         kind == .createFile || (kind == .editFile && (originalContent == nil || originalContent!.isEmpty))
@@ -93,6 +101,16 @@ struct ProposedAction: Identifiable, Equatable {
         guard let proposed = proposedContent else { return (0, 0) }
         let diff = DiffEngine.computeDiff(original: originalContent ?? "", modified: proposed)
         return (diff.addedCount, diff.removedCount)
+    }
+
+    var formattedDuration: String? {
+        guard let durationSeconds else { return nil }
+        if durationSeconds < 60 {
+            return String(format: "%.1fs", durationSeconds)
+        }
+        let mins = Int(durationSeconds) / 60
+        let secs = Int(durationSeconds) % 60
+        return "\(mins)m \(secs)s"
     }
 
     init(
@@ -105,7 +123,12 @@ struct ProposedAction: Identifiable, Equatable {
         originalContent: String? = nil,
         proposedContent: String? = nil,
         command: String? = nil,
-        resultSummary: String? = nil
+        resultSummary: String? = nil,
+        exitCode: Int32? = nil,
+        outputSnippet: String? = nil,
+        startedAt: Date? = nil,
+        durationSeconds: TimeInterval? = nil,
+        isOutputExpanded: Bool = false
     ) {
         self.id = id
         self.kind = kind
@@ -117,6 +140,11 @@ struct ProposedAction: Identifiable, Equatable {
         self.proposedContent = proposedContent
         self.command = command
         self.resultSummary = resultSummary
+        self.exitCode = exitCode
+        self.outputSnippet = outputSnippet
+        self.startedAt = startedAt
+        self.durationSeconds = durationSeconds
+        self.isOutputExpanded = isOutputExpanded
     }
 }
 
@@ -137,6 +165,7 @@ struct ChatMessage: Identifiable, Equatable {
     let createdAt: Date
     var modelLabel: String?
     var modeUsed: WorkspaceMode?
+    var isCommandFeedback: Bool
 
     init(
         id: UUID = UUID(),
@@ -154,7 +183,8 @@ struct ChatMessage: Identifiable, Equatable {
         errorMessage: String? = nil,
         createdAt: Date = Date(),
         modelLabel: String? = nil,
-        modeUsed: WorkspaceMode? = nil
+        modeUsed: WorkspaceMode? = nil,
+        isCommandFeedback: Bool = false
     ) {
         self.id = id
         self.role = role
@@ -172,6 +202,7 @@ struct ChatMessage: Identifiable, Equatable {
         self.createdAt = createdAt
         self.modelLabel = modelLabel
         self.modeUsed = modeUsed
+        self.isCommandFeedback = isCommandFeedback
     }
 
     var formattedThinkingDuration: String? {

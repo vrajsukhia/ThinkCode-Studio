@@ -6,38 +6,89 @@ struct ChatStreamView: View {
     @State private var isComposerFocused = false
     @State private var composerHeight: CGFloat = 36
 
+    private var displayGroups: [ChatDisplayGroup] {
+        var groups: [ChatDisplayGroup] = []
+        var activeAssistantSteps: [ChatMessage] = []
+        var activeCommandFeedbacks: [ChatMessage] = []
+
+        func flushAssistantTurn() {
+            guard !activeAssistantSteps.isEmpty else {
+                for fb in activeCommandFeedbacks {
+                    groups.append(.standaloneFeedback(fb))
+                }
+                activeCommandFeedbacks.removeAll()
+                return
+            }
+            groups.append(
+                .assistantTurn(
+                    UnifiedAssistantTurn(
+                        steps: activeAssistantSteps,
+                        commandFeedbacks: activeCommandFeedbacks
+                    )
+                )
+            )
+            activeAssistantSteps.removeAll()
+            activeCommandFeedbacks.removeAll()
+        }
+
+        for msg in vm.messages {
+            if msg.role == .user {
+                if msg.isCommandFeedback {
+                    activeCommandFeedbacks.append(msg)
+                } else {
+                    flushAssistantTurn()
+                    groups.append(.user(msg))
+                }
+            } else {
+                activeAssistantSteps.append(msg)
+            }
+        }
+        flushAssistantTurn()
+        return groups
+    }
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var activeActionCards: [ProposedAction] {
+        vm.messages.flatMap { msg in
+            msg.actions.filter { $0.status == .pending || $0.status == .running }
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             chatHeader
             Divider()
 
-            ScrollViewReader { proxy in
+            ChatTranscriptRepresentable(
+                messages: vm.messages,
+                isDark: colorScheme == .dark,
+                isGenerating: vm.isGenerating,
+                onToggleThinking: { msgID in
+                    vm.toggleThinkingExpanded(messageID: msgID)
+                },
+                onToggleTool: { msgID, actID in
+                    vm.toggleToolActivityExpanded(messageID: msgID, activityID: actID)
+                },
+                onCopyText: { label, _ in
+                    vm.showBanner(label, kind: .success, autoDismiss: 1.4)
+                }
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            if !activeActionCards.isEmpty {
+                Divider()
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 14) {
-                        ForEach(vm.messages) { message in
-                            MessageBubbleRow(message: message, vm: vm)
-                                .id(message.id)
+                    VStack(spacing: 8) {
+                        ForEach(activeActionCards) { action in
+                            ActionPermissionCard(action: action, vm: vm)
                         }
-                        Color.clear.frame(height: 6).id("chat-bottom")
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 14)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
                 }
-                .onChange(of: vm.messages.count) { _, _ in
-                    withAnimation(.easeOut(duration: 0.2)) {
-                        proxy.scrollTo("chat-bottom", anchor: .bottom)
-                    }
-                }
-                .onChange(of: vm.messages.last?.content) { _, _ in
-                    if vm.isGenerating {
-                        proxy.scrollTo("chat-bottom", anchor: .bottom)
-                    }
-                }
-                .onChange(of: vm.messages.last?.thinkingContent) { _, _ in
-                    if vm.isGenerating {
-                        proxy.scrollTo("chat-bottom", anchor: .bottom)
-                    }
-                }
+                .frame(maxHeight: 220)
+                .background(Color(nsColor: .controlBackgroundColor).opacity(0.6))
             }
 
             Divider()
@@ -264,19 +315,135 @@ struct ChatStreamView: View {
     }
 }
 
-private struct MessageBubbleRow: View {
-    let message: ChatMessage
-    @ObservedObject var vm: WorkspaceViewModel
+private enum ChatDisplayGroup: Identifiable {
+    case user(ChatMessage)
+    case standaloneFeedback(ChatMessage)
+    case assistantTurn(UnifiedAssistantTurn)
 
-    var body: some View {
-        if message.role == .user {
-            userMessageView
-        } else {
-            assistantMessageView
+    var id: UUID {
+        switch self {
+        case .user(let msg), .standaloneFeedback(let msg):
+            return msg.id
+        case .assistantTurn(let turn):
+            return turn.id
+        }
+    }
+}
+
+private struct UnifiedAssistantTurn: Identifiable {
+    let steps: [ChatMessage]
+    let commandFeedbacks: [ChatMessage]
+
+    var id: UUID {
+        steps.first?.id ?? UUID()
+    }
+
+    var primaryMessage: ChatMessage {
+        steps.last ?? steps[0]
+    }
+
+    var isStreaming: Bool {
+        steps.contains(where: \.isStreaming)
+    }
+
+    var isCurrentlyThinking: Bool {
+        steps.contains(where: \.isCurrentlyThinking)
+    }
+
+    var modelLabel: String {
+        steps.last?.modelLabel ?? steps.first?.modelLabel ?? "Assistant"
+    }
+
+    var modeUsed: WorkspaceMode? {
+        steps.last?.modeUsed ?? steps.first?.modeUsed
+    }
+
+    var combinedThinkingContent: String {
+        steps
+            .map { $0.thinkingContent.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n\n---\n\n")
+    }
+
+    var totalThinkingDuration: TimeInterval? {
+        let durations = steps.compactMap(\.thinkingDuration)
+        guard !durations.isEmpty else { return nil }
+        return durations.reduce(0, +)
+    }
+
+    var formattedThinkingDuration: String? {
+        guard let d = totalThinkingDuration else { return nil }
+        if d < 60 { return String(format: "%.1fs", d) }
+        return "\(Int(d) / 60)m \(Int(d) % 60)s"
+    }
+
+    var thinkingToggleTargetID: UUID {
+        steps.last(where: { !$0.thinkingContent.isEmpty || $0.isCurrentlyThinking })?.id ?? primaryMessage.id
+    }
+
+    var isThinkingExpanded: Bool {
+        steps.contains(where: \.isThinkingExpanded) && !combinedThinkingContent.isEmpty
+            || isCurrentlyThinking
+    }
+
+    var toolItems: [(messageID: UUID, activity: ToolActivity)] {
+        steps.flatMap { step in
+            step.toolActivities.map { (messageID: step.id, activity: $0) }
         }
     }
 
-    private var userMessageView: some View {
+    var allActions: [ProposedAction] {
+        steps.flatMap(\.actions)
+    }
+
+    var combinedContent: String {
+        steps
+            .map { $0.content.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n\n")
+    }
+
+    var lastErrorMessage: String? {
+        steps.compactMap(\.errorMessage).last
+    }
+}
+
+private struct CommandFeedbackPill: View {
+    let message: ChatMessage
+
+    var body: some View {
+        let isFailure = message.content.contains("exit_code=") && !message.content.contains("exit_code=0")
+        let isStopped = message.content.contains("[COMMAND STOPPED BY USER]")
+        let isSkipped = message.content.contains("[COMMAND SKIPPED BY USER]")
+        let label: String = {
+            if isSkipped { return "Skipped command → continued" }
+            if isStopped { return "Stopped command (Ctrl+C)" }
+            if isFailure { return "Command failed → AI analyzing & fixing" }
+            return "Command succeeded (exit 0)"
+        }()
+        let color: Color = isSkipped ? .secondary : (isStopped ? .yellow : (isFailure ? .orange : .green))
+        let icon: String = isSkipped ? "forward.end.fill" : (isStopped ? "stop.circle.fill" : (isFailure ? "exclamationmark.triangle.fill" : "checkmark.circle.fill"))
+
+        return HStack(spacing: 6) {
+            Image(systemName: icon)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(color)
+            Text(label)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.secondary)
+            Spacer()
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 4.5)
+        .background(RoundedRectangle(cornerRadius: 8).fill(color.opacity(0.08)))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(color.opacity(0.22), lineWidth: 1))
+    }
+}
+
+private struct UserMessageRow: View {
+    let message: ChatMessage
+
+    var body: some View {
         HStack {
             Spacer(minLength: 48)
             VStack(alignment: .trailing, spacing: 6) {
@@ -307,25 +474,31 @@ private struct MessageBubbleRow: View {
             }
         }
     }
+}
 
-    private var assistantMessageView: some View {
+private struct UnifiedAssistantCard: View {
+    let turn: UnifiedAssistantTurn
+    @ObservedObject var vm: WorkspaceViewModel
+    @State private var copiedResponse = false
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Image(systemName: "sparkles")
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(message.modeUsed == .think ? Color.purple : Color.accentColor)
-                Text(message.modelLabel ?? "Assistant")
+                    .foregroundStyle(turn.modeUsed == .think ? Color.purple : Color.accentColor)
+                Text(turn.modelLabel)
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
 
-                if message.isStreaming && !message.isCurrentlyThinking {
+                if turn.isStreaming && !turn.isCurrentlyThinking {
                     ProgressView()
                         .controlSize(.mini)
                 }
 
                 Spacer()
 
-                if let mode = message.modeUsed {
+                if let mode = turn.modeUsed {
                     Text(mode.shortTitle.uppercased())
                         .font(.system(size: 9, weight: .bold))
                         .foregroundStyle(mode == .think ? Color.purple : Color.accentColor)
@@ -335,25 +508,33 @@ private struct MessageBubbleRow: View {
                 }
             }
 
-            if !message.thinkingContent.isEmpty || message.isCurrentlyThinking {
-                ThinkingLogicCard(message: message) {
-                    vm.toggleThinkingExpanded(messageID: message.id)
+            if !turn.combinedThinkingContent.isEmpty || turn.isCurrentlyThinking {
+                UnifiedThinkingLogicCard(
+                    thinkingText: turn.combinedThinkingContent,
+                    isCurrentlyThinking: turn.isCurrentlyThinking,
+                    isExpanded: turn.isThinkingExpanded,
+                    formattedDuration: turn.formattedThinkingDuration
+                ) {
+                    vm.toggleThinkingExpanded(messageID: turn.thinkingToggleTargetID)
                 }
             }
 
-            if !message.toolActivities.isEmpty {
+            if !turn.toolItems.isEmpty || !turn.commandFeedbacks.isEmpty {
                 VStack(alignment: .leading, spacing: 5) {
-                    ForEach(message.toolActivities) { activity in
-                        ToolActivityPillView(activity: activity) {
-                            vm.toggleToolActivityExpanded(messageID: message.id, activityID: activity.id)
+                    ForEach(turn.toolItems, id: \.activity.id) { item in
+                        ToolActivityPillView(activity: item.activity) {
+                            vm.toggleToolActivityExpanded(messageID: item.messageID, activityID: item.activity.id)
                         }
+                    }
+                    ForEach(turn.commandFeedbacks) { fb in
+                        CommandFeedbackPill(message: fb)
                     }
                 }
             }
 
-            if !message.content.isEmpty {
-                MarkdownMessageView(text: message.content)
-            } else if message.isStreaming && !message.isCurrentlyThinking && message.errorMessage == nil {
+            if !turn.combinedContent.isEmpty {
+                MarkdownMessageView(text: turn.combinedContent)
+            } else if turn.isStreaming && !turn.isCurrentlyThinking && turn.lastErrorMessage == nil {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.small)
                     Text("Generating response…")
@@ -362,16 +543,16 @@ private struct MessageBubbleRow: View {
                 }
             }
 
-            if !message.actions.isEmpty {
+            if !turn.allActions.isEmpty {
                 VStack(spacing: 8) {
-                    ForEach(message.actions) { action in
+                    ForEach(turn.allActions) { action in
                         ActionPermissionCard(action: action, vm: vm)
                     }
                 }
                 .padding(.top, 2)
             }
 
-            if let error = message.errorMessage {
+            if let error = turn.lastErrorMessage {
                 HStack(alignment: .top, spacing: 8) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(.orange)
@@ -389,29 +570,63 @@ private struct MessageBubbleRow: View {
                 .background(RoundedRectangle(cornerRadius: 9).fill(Color.orange.opacity(0.10)))
                 .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.orange.opacity(0.30), lineWidth: 1))
             }
+
+            if !turn.combinedContent.isEmpty && !turn.isStreaming {
+                HStack(spacing: 10) {
+                    Button {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(turn.combinedContent, forType: .string)
+                        copiedResponse = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                            copiedResponse = false
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: copiedResponse ? "checkmark" : "doc.on.doc")
+                                .font(.system(size: 10.5))
+                            Text(copiedResponse ? "Copied" : "Copy")
+                                .font(.system(size: 11, weight: .medium))
+                        }
+                        .foregroundStyle(copiedResponse ? Color.green : Color.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(0.04)))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Copy full response")
+
+                    if turn.steps.count > 1 {
+                        Text("\(turn.steps.count) steps combined")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.tertiary)
+                    }
+
+                    Spacer()
+                }
+                .padding(.top, 2)
+            }
+
+            Divider()
+                .opacity(0.4)
+                .padding(.top, 6)
         }
-        .padding(12)
+        .padding(.vertical, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color(nsColor: .controlBackgroundColor).opacity(0.65))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Color.primary.opacity(0.07), lineWidth: 1)
-        )
     }
 }
 
-private struct ThinkingLogicCard: View {
-    let message: ChatMessage
+private struct UnifiedThinkingLogicCard: View {
+    let thinkingText: String
+    let isCurrentlyThinking: Bool
+    let isExpanded: Bool
+    let formattedDuration: String?
     let onToggle: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Button(action: onToggle) {
                 HStack(spacing: 7) {
-                    if message.isCurrentlyThinking {
+                    if isCurrentlyThinking {
                         ProgressView()
                             .controlSize(.mini)
                     } else {
@@ -422,11 +637,11 @@ private struct ThinkingLogicCard: View {
 
                     Text(headerTitle)
                         .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(message.isCurrentlyThinking ? Color.purple : .secondary)
+                        .foregroundStyle(isCurrentlyThinking ? Color.purple : .secondary)
 
                     Spacer()
 
-                    Image(systemName: message.isThinkingExpanded ? "chevron.down" : "chevron.right")
+                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(.tertiary)
                 }
@@ -436,10 +651,10 @@ private struct ThinkingLogicCard: View {
             }
             .buttonStyle(.plain)
 
-            if message.isThinkingExpanded {
+            if isExpanded {
                 Divider().opacity(0.6)
                 ScrollView {
-                    Text(message.thinkingContent.trimmingCharacters(in: .whitespacesAndNewlines))
+                    Text(thinkingText.trimmingCharacters(in: .whitespacesAndNewlines))
                         .font(.system(size: 11.5, design: .monospaced))
                         .foregroundStyle(.secondary)
                         .lineSpacing(3)
@@ -461,13 +676,13 @@ private struct ThinkingLogicCard: View {
     }
 
     private var headerTitle: String {
-        if message.isCurrentlyThinking {
-            if let elapsed = message.formattedThinkingDuration {
+        if isCurrentlyThinking {
+            if let elapsed = formattedDuration {
                 return "Thinking logic… \(elapsed)"
             }
             return "Thinking logic…"
         }
-        if let duration = message.formattedThinkingDuration {
+        if let duration = formattedDuration {
             return "Thought for \(duration)"
         }
         return "Thinking logic"
@@ -791,12 +1006,24 @@ private struct ActionPermissionCard: View {
     private var commandCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 7) {
-                Image(systemName: "apple.terminal.fill")
-                    .foregroundStyle(Color.primary.opacity(0.8))
+                if action.status == .running {
+                    ProgressView()
+                        .controlSize(.mini)
+                } else {
+                    Image(systemName: "apple.terminal.fill")
+                        .foregroundStyle(Color.primary.opacity(0.8))
+                }
                 Text(action.explanation ?? "Proposed Terminal Command")
                     .font(.system(size: 11.5, weight: .semibold))
                 Spacer()
-                if action.status != .pending {
+                if action.status == .running {
+                    Text("Running… \(action.formattedDuration ?? "0.0s")")
+                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(Color.accentColor)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(Capsule().fill(Color.accentColor.opacity(0.14)))
+                } else if action.status != .pending {
                     actionStatusBadge(action.status, summary: action.resultSummary)
                 }
             }
@@ -820,16 +1047,68 @@ private struct ActionPermissionCard: View {
                     Button {
                         vm.runProposedCommand(actionID: action.id)
                     } label: {
-                        Label("Run in Terminal", systemImage: "play.fill")
+                        Label("Approve & Run", systemImage: "play.fill")
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
+                }
+            } else if action.status == .running {
+                HStack(spacing: 8) {
+                    Spacer()
+                    Button {
+                        vm.skipProposedCommand(actionID: action.id)
+                    } label: {
+                        Label("Skip & Go to Next", systemImage: "forward.end.fill")
+                    }
+                    .controlSize(.small)
+
+                    Button {
+                        vm.stopProposedCommand(actionID: action.id)
+                    } label: {
+                        Label("Stop Process (Ctrl+C)", systemImage: "stop.fill")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.red)
+                    .controlSize(.small)
+                }
+            }
+
+            if let snippet = action.outputSnippet, !snippet.isEmpty, action.status != .pending && action.status != .running {
+                VStack(alignment: .leading, spacing: 0) {
+                    Button {
+                        vm.toggleCommandOutputExpanded(actionID: action.id)
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: action.isOutputExpanded ? "chevron.down" : "chevron.right")
+                                .font(.system(size: 9, weight: .semibold))
+                            Text("Captured Output (sent to AI)")
+                                .font(.system(size: 10.5, weight: .medium))
+                            Spacer()
+                        }
+                        .foregroundStyle(.secondary)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    if action.isOutputExpanded {
+                        ScrollView {
+                            Text(snippet)
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .textSelection(.enabled)
+                                .padding(8)
+                        }
+                        .frame(maxHeight: 160)
+                        .background(RoundedRectangle(cornerRadius: 6).fill(Color.black.opacity(0.22)))
+                        .padding(.top, 5)
+                    }
                 }
             }
         }
         .padding(10)
         .background(RoundedRectangle(cornerRadius: 9).fill(Color.primary.opacity(0.045)))
-        .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.primary.opacity(0.14), lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 9).stroke(action.status == .running ? Color.accentColor.opacity(0.45) : (action.status == .failed ? Color.orange.opacity(0.4) : Color.primary.opacity(0.14)), lineWidth: 1))
     }
 
     private func actionStatusBadge(_ status: ActionStatus, summary: String?) -> some View {
@@ -838,8 +1117,11 @@ private struct ActionPermissionCard: View {
         switch status {
         case .accepted: (color, label) = (.green, summary ?? "Accepted")
         case .rejected: (color, label) = (.red, summary ?? "Rejected")
-        case .executed: (color, label) = (.blue, summary ?? "Executed")
+        case .running: (color, label) = (.accentColor, summary ?? "Running…")
+        case .executed: (color, label) = (.green, summary ?? "exit 0")
         case .failed: (color, label) = (.orange, summary ?? "Failed")
+        case .stopped: (color, label) = (.yellow, summary ?? "Stopped")
+        case .skipped: (color, label) = (.secondary, summary ?? "Skipped")
         case .pending: (color, label) = (.secondary, "Pending")
         }
         return Text(label)

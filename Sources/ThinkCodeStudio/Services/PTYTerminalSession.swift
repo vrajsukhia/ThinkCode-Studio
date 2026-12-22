@@ -235,6 +235,14 @@ final class PTYTerminalSession: ObservableObject {
         }
     }
 
+    /// Streams output from captured command runs directly into the Terminal Drawer view.
+    func appendExternalOutput(_ text: String) {
+        guard let data = text.data(using: .utf8), !data.isEmpty else { return }
+        DispatchQueue.main.async { [weak self] in
+            self?.enqueueChunk(data)
+        }
+    }
+
     private func startForegroundMonitor() {
         foregroundTimer?.invalidate()
         foregroundTimer = Timer.scheduledTimer(withTimeInterval: 0.45, repeats: true) { [weak self] _ in

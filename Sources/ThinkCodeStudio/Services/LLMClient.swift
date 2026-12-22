@@ -43,7 +43,7 @@ enum ParsedToolKind: Equatable {
     case listProjectFiles(directory: String?, maxDepth: Int)
     case readFileRange(path: String, startLine: Int, endLine: Int?)
     case readFile(path: String, explanation: String?)
-    case editFile(path: String, content: String, explanation: String?)
+    case editFile(path: String, content: String?, oldText: String?, newText: String?, explanation: String?)
     case createFile(path: String, content: String, explanation: String?)
     case runCommand(command: String, explanation: String?)
 
@@ -75,6 +75,8 @@ struct ParsedActionBlock {
     let explanation: String?
     let content: String?
     let command: String?
+    var oldText: String? = nil
+    var newText: String? = nil
 }
 
 struct ExtractedResponse {
@@ -88,6 +90,7 @@ final class ThinkTagStreamSplitter {
         case normal
         case afterMessageModel
         case xmlThinking
+        case xmlToolCall
         case inklingThinking
         case inklingText
         case inklingToolInvoke
@@ -95,7 +98,7 @@ final class ThinkTagStreamSplitter {
         var isThinking: Bool {
             switch self {
             case .xmlThinking, .inklingThinking: return true
-            case .normal, .afterMessageModel, .inklingText, .inklingToolInvoke: return false
+            case .normal, .afterMessageModel, .xmlToolCall, .inklingText, .inklingToolInvoke: return false
             }
         }
     }
@@ -103,6 +106,8 @@ final class ThinkTagStreamSplitter {
     private enum Token: String, CaseIterable {
         case xmlThinkOpen = "<think>"
         case xmlThinkClose = "</think>"
+        case xmlToolCallOpen = "<tool_call"
+        case xmlToolCallClose = "</tool_call>"
         case inklingThinkingOpen = "<|content_thinking|>"
         case inklingTextOpen = "<|content_text|>"
         case inklingToolInvokeOpen = "<|content_invoke_tool_json|>"
@@ -116,6 +121,7 @@ final class ThinkTagStreamSplitter {
     private var pendingModelHeader = ""
     private var pendingToolName = ""
     private var pendingToolJSON = ""
+    private var waitingForToolCallOpenCloseBracket = false
     private var stripLeadingNewline = false
 
     func consume(_ chunk: String) -> (content: String, thinking: String, toolCalls: [RawToolInvocation], isCurrentlyThinking: Bool) {
@@ -129,7 +135,7 @@ final class ThinkTagStreamSplitter {
             let raw = String(slice)
 
             switch mode {
-            case .inklingToolInvoke:
+            case .inklingToolInvoke, .xmlToolCall:
                 pendingToolJSON.append(raw)
                 return
 
@@ -187,6 +193,22 @@ final class ThinkTagStreamSplitter {
         }
 
         while !buffer.isEmpty {
+            // Wait until the opening `<tool_call ...>` tag's closing `>` arrives so we can extract its `name` attribute cleanly
+            if waitingForToolCallOpenCloseBracket {
+                if let gtRange = buffer.range(of: ">") {
+                    let attrText = String(buffer[..<gtRange.lowerBound])
+                    buffer.removeSubrange(..<gtRange.upperBound)
+                    waitingForToolCallOpenCloseBracket = false
+                    pendingToolName = Self.extractXMLToolName(from: attrText) ?? ""
+                    pendingToolJSON = ""
+                    mode = .xmlToolCall
+                    stripLeadingNewline = false
+                } else {
+                    break
+                }
+                continue
+            }
+
             if let next = earliestToken(in: buffer) {
                 emit(buffer[..<next.range.lowerBound])
                 buffer.removeSubrange(..<next.range.upperBound)
@@ -201,8 +223,28 @@ final class ThinkTagStreamSplitter {
                     mode = .normal
                     stripLeadingNewline = true
 
+                case .xmlToolCallOpen:
+                    pendingModelHeader = ""
+                    if let gtRange = buffer.range(of: ">") {
+                        let attrText = String(buffer[..<gtRange.lowerBound])
+                        buffer.removeSubrange(..<gtRange.upperBound)
+                        pendingToolName = Self.extractXMLToolName(from: attrText) ?? ""
+                        pendingToolJSON = ""
+                        mode = .xmlToolCall
+                        stripLeadingNewline = false
+                    } else {
+                        waitingForToolCallOpenCloseBracket = true
+                    }
+
+                case .xmlToolCallClose:
+                    if mode == .xmlToolCall {
+                        finalizeToolCallIfReady()
+                        mode = .normal
+                    }
+                    stripLeadingNewline = true
+
                 case .inklingMessageModel:
-                    if mode == .inklingToolInvoke {
+                    if mode == .inklingToolInvoke || mode == .xmlToolCall {
                         finalizeToolCallIfReady()
                     }
                     pendingModelHeader = ""
@@ -227,7 +269,7 @@ final class ThinkTagStreamSplitter {
                     stripLeadingNewline = false
 
                 case .inklingEndMessage:
-                    if mode == .inklingToolInvoke {
+                    if mode == .inklingToolInvoke || mode == .xmlToolCall {
                         finalizeToolCallIfReady()
                         mode = .normal
                     } else if mode == .inklingThinking || mode == .inklingText || mode == .afterMessageModel {
@@ -237,7 +279,7 @@ final class ThinkTagStreamSplitter {
                     stripLeadingNewline = true
 
                 case .inklingEndSampling:
-                    if mode == .inklingToolInvoke {
+                    if mode == .inklingToolInvoke || mode == .xmlToolCall {
                         finalizeToolCallIfReady()
                         mode = .normal
                     } else if mode == .afterMessageModel {
@@ -267,17 +309,18 @@ final class ThinkTagStreamSplitter {
             pendingModelHeader = ""
             pendingToolName = ""
             pendingToolJSON = ""
+            waitingForToolCallOpenCloseBracket = false
             mode = .normal
             stripLeadingNewline = false
         }
 
         var toolCallsOut: [RawToolInvocation] = []
-        if mode == .inklingToolInvoke {
+        if mode == .inklingToolInvoke || mode == .xmlToolCall {
             let combined = Self.stripControlTokens(from: pendingToolJSON + buffer).trimmingCharacters(in: .whitespacesAndNewlines)
             if !combined.isEmpty {
                 toolCallsOut.append(
                     RawToolInvocation(
-                        id: "inkling-\(UUID().uuidString.prefix(8))",
+                        id: "tool-\(UUID().uuidString.prefix(8))",
                         name: pendingToolName.trimmingCharacters(in: .whitespacesAndNewlines),
                         rawJSON: combined
                     )
@@ -299,17 +342,42 @@ final class ThinkTagStreamSplitter {
         }
     }
 
+    static func extractXMLToolName(from attributes: String) -> String? {
+        guard let regex = try? NSRegularExpression(pattern: #"name\s*=\s*["']([^"']+)["']"#, options: [.caseInsensitive]) else {
+            return nil
+        }
+        let ns = attributes as NSString
+        guard let match = regex.firstMatch(in: attributes, options: [], range: NSRange(location: 0, length: ns.length)),
+              match.numberOfRanges > 1 else {
+            return nil
+        }
+        let r = match.range(at: 1)
+        return r.location == NSNotFound ? nil : ns.substring(with: r)
+    }
+
     static func stripControlTokens(from text: String) -> String {
         var result = text
-        for token in Token.allCases {
+        for token in Token.allCases where token != .xmlToolCallOpen {
             result = result.replacingOccurrences(of: token.rawValue, with: "", options: .caseInsensitive)
         }
+        result = result.replacingOccurrences(of: #"<tool_call\b[^>]*>"#, with: "", options: [.regularExpression, .caseInsensitive])
+        // Strip any remaining Inkling/chat-template `<|...|>` special tokens after tool extraction
+        result = result.replacingOccurrences(of: #"<\|[a-zA-Z0-9_]+\|>"#, with: "", options: [.regularExpression])
         return result
     }
 
     private func earliestToken(in text: String) -> (token: Token, range: Range<String.Index>)? {
+        let candidates: [Token]
+        switch mode {
+        case .xmlToolCall:
+            candidates = [.xmlToolCallClose, .inklingEndMessage, .inklingEndSampling]
+        case .inklingToolInvoke:
+            candidates = [.inklingEndMessage, .inklingEndSampling, .inklingMessageModel]
+        default:
+            candidates = Token.allCases
+        }
         var best: (token: Token, range: Range<String.Index>)?
-        for token in Token.allCases {
+        for token in candidates {
             if let range = text.range(of: token.rawValue, options: .caseInsensitive) {
                 if let current = best {
                     if range.lowerBound < current.range.lowerBound {
@@ -420,9 +488,18 @@ enum ActionBlockParser {
 
         case "edit_file", "propose_edit":
             guard mode.allowsEditsAndCommands,
-                  let path = stringVal("path", "file", "file_path"),
-                  let content = args["content"] as? String ?? args["new_content"] as? String else { return nil }
-            return .editFile(path: path, content: content, explanation: stringVal("explanation", "summary", "reason"))
+                  let path = stringVal("path", "file", "file_path") else { return nil }
+            let fullContent = args["content"] as? String ?? args["new_content"] as? String
+            let oldText = args["old_text"] as? String
+            let newText = args["new_text"] as? String
+            guard fullContent != nil || (oldText != nil && newText != nil) else { return nil }
+            return .editFile(
+                path: path,
+                content: fullContent,
+                oldText: oldText,
+                newText: newText,
+                explanation: stringVal("explanation", "summary", "reason")
+            )
 
         case "write_file", "create_file":
             guard mode.allowsEditsAndCommands,
@@ -446,32 +523,111 @@ enum ActionBlockParser {
         var toolCalls: [ParsedToolKind] = []
         var actions: [ParsedActionBlock] = []
 
-        // 0. Parse any streamed OpenAI / Inkling 2 raw tool invocations first
-        for raw in streamedToolCalls {
-            if let parsed = parseRawToolCall(raw, mode: mode) {
-                toolCalls.append(parsed)
-                if let action = toActionBlock(parsed) {
-                    actions.append(action)
-                }
+        func appendParsedIfUnique(_ parsed: ParsedToolKind) {
+            // Avoid double-running an identical tool call caught by both stream splitter and raw-buffer regex
+            if parsed.isReadOnlyAutoRunnable && toolCalls.contains(parsed) {
+                return
+            }
+            toolCalls.append(parsed)
+            if let action = toActionBlock(parsed) {
+                actions.append(action)
             }
         }
 
-        // 0b. Fallback: parse inline Inkling 2 tool format if present in unsplit text
+        // 1. Extract Inkling 2 native tool format from the RAW unstripped text (fallback)
+        //    `<|message_model|>tool_name<|content_invoke_tool_json|>{...}<|end_message|>`
         remaining = replaceMatches(
             in: remaining,
-            pattern: #"(?:<\|message_model\|>\s*([A-Za-z0-9_.\-]+)\s*)?<\|content_invoke_tool_json\|>([\s\S]*?)(?:<\|end_message\|>|<\|content_model_end_sampling\|>|$)"#,
+            pattern: #"<\|message_model\|>\s*([a-zA-Z0-9_.\-]+)\s*<\|content_invoke_tool_json\|>\s*(\{[\s\S]*?\})\s*(?:<\|end_message\|>|<\|content_model_end_sampling\|>|$)"#,
+            options: [.caseInsensitive]
+        ) { match, source in
+            let fallbackName = capture(1, match, in: source) ?? ""
+            let rawJSON = capture(2, match, in: source) ?? ""
+            let raw = RawToolInvocation(id: "inkling-raw-\(UUID().uuidString.prefix(8))", name: fallbackName, rawJSON: rawJSON)
+            if let parsed = parseRawToolCall(raw, mode: mode) {
+                appendParsedIfUnique(parsed)
+            }
+            return ""
+        }
+
+        // 1b. Also catch `<|content_invoke_tool_json|>{...}<|end_message|>` even if `<|message_model|>tool_name` was omitted
+        remaining = replaceMatches(
+            in: remaining,
+            pattern: #"(?:<\|message_model\|>\s*([a-zA-Z0-9_.\-]+)\s*)?<\|content_invoke_tool_json\|>\s*([\s\S]*?)(?:<\|end_message\|>|<\|content_model_end_sampling\|>|$)"#,
             options: [.caseInsensitive]
         ) { match, source in
             let fallbackName = capture(1, match, in: source) ?? ""
             let rawJSON = capture(2, match, in: source) ?? ""
             let raw = RawToolInvocation(id: "inkling-fallback-\(UUID().uuidString.prefix(8))", name: fallbackName, rawJSON: rawJSON)
             if let parsed = parseRawToolCall(raw, mode: mode) {
-                toolCalls.append(parsed)
-                if let action = toActionBlock(parsed) {
-                    actions.append(action)
+                appendParsedIfUnique(parsed)
+            }
+            return ""
+        }
+
+        // 2. Extract XML `<tool_call name="...">...</tool_call>` blocks BEFORE stripping tags
+        remaining = replaceMatches(
+            in: remaining,
+            pattern: #"<tool_call\s+name=["']([^"']+)["'][^>]*>([\s\S]*?)</tool_call>"#,
+            options: [.caseInsensitive]
+        ) { match, source in
+            let toolName = capture(1, match, in: source) ?? ""
+            let rawJSON = capture(2, match, in: source) ?? ""
+            let raw = RawToolInvocation(id: "xml-tool-\(UUID().uuidString.prefix(8))", name: toolName, rawJSON: rawJSON)
+            if let parsed = parseRawToolCall(raw, mode: mode) {
+                appendParsedIfUnique(parsed)
+            }
+            return ""
+        }
+
+        // 2b. Extract fenced ```tool_call ... ``` JSON blocks (and remove empty leftover fences)
+        remaining = replaceMatches(
+            in: remaining,
+            pattern: #"```tool_call\s*([\s\S]*?)```"#,
+            options: [.caseInsensitive]
+        ) { match, source in
+            let body = (capture(1, match, in: source) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !body.isEmpty {
+                // Handle newline-separated JSON calls inside one fence
+                if body.hasPrefix("{") {
+                    let raw = RawToolInvocation(id: "fenced-tool-\(UUID().uuidString.prefix(8))", name: "", rawJSON: body)
+                    if let parsed = parseRawToolCall(raw, mode: mode) {
+                        appendParsedIfUnique(parsed)
+                    }
                 }
             }
             return ""
+        }
+
+        // 2c. Also clean up empty ```xml / ``` fences that only wrapped a removed <tool_call> tag
+        remaining = remaining.replacingOccurrences(
+            of: #"```(?:xml|json)?\s*```"#,
+            with: "",
+            options: [.regularExpression, .caseInsensitive]
+        )
+
+        // 3. Remove `<|content_thinking|>...<|end_message|>` and `<think>...</think>` blocks
+        //    so raw thinking text never leaks into visible prose or accidentally fires tools
+        remaining = replaceMatches(
+            in: remaining,
+            pattern: #"<\|content_thinking\|>[\s\S]*?(?:<\|end_message\|>|$)"#,
+            options: [.caseInsensitive]
+        ) { _, _ in "" }
+        remaining = replaceMatches(
+            in: remaining,
+            pattern: #"<think>[\s\S]*?(?:</think>|$)"#,
+            options: [.caseInsensitive]
+        ) { _, _ in "" }
+
+        // 3b. Extract plain-text `TOOL_CALL: {...}` lines (zero angle-bracket tokenizer collisions)
+        //     using a balanced-brace scanner so nested `args` objects and escaped quotes parse 100% accurately.
+        remaining = extractPlainToolCallLines(from: remaining, mode: mode, onParsed: appendParsedIfUnique)
+
+        // 4. Parse any streamed OpenAI / Inkling 2 / XML raw tool invocations caught live during SSE
+        for raw in streamedToolCalls {
+            if let parsed = parseRawToolCall(raw, mode: mode) {
+                appendParsedIfUnique(parsed)
+            }
         }
 
         // 1. <search_code query="..." file_pattern="..." />
@@ -560,7 +716,7 @@ enum ActionBlockParser {
                 let attrs = capture(1, match, in: source) ?? ""
                 let body = trimBoundaryNewlines(capture(2, match, in: source) ?? "")
                 if let path = attribute("path", in: attrs) {
-                    let parsed = ParsedToolKind.editFile(path: path, content: body, explanation: attribute("explanation", in: attrs))
+                    let parsed = ParsedToolKind.editFile(path: path, content: body, oldText: nil, newText: nil, explanation: attribute("explanation", in: attrs))
                     toolCalls.append(parsed)
                     if let action = toActionBlock(parsed) { actions.append(action) }
                 }
@@ -608,12 +764,105 @@ enum ActionBlockParser {
         return ExtractedResponse(cleanText: collapsed, toolCalls: toolCalls, actions: actions)
     }
 
+    /// Scans for `TOOL_CALL: {...}` lines using balanced JSON brace matching (respecting quoted strings & escapes).
+    private static func extractPlainToolCallLines(
+        from source: String,
+        mode: WorkspaceMode,
+        onParsed: (ParsedToolKind) -> Void
+    ) -> String {
+        guard source.range(of: "TOOL_CALL:", options: .caseInsensitive) != nil else {
+            return source
+        }
+
+        let ns = source as NSString
+        var output = ""
+        var cursor = 0
+
+        guard let markerRegex = try? NSRegularExpression(pattern: #"TOOL_CALL\s*:\s*\{"#, options: [.caseInsensitive]) else {
+            return source
+        }
+
+        while cursor < ns.length {
+            let searchRange = NSRange(location: cursor, length: ns.length - cursor)
+            guard let match = markerRegex.firstMatch(in: source, options: [], range: searchRange) else {
+                output += ns.substring(with: searchRange)
+                break
+            }
+
+            let matchStart = match.range.location
+            let jsonStart = match.range.location + match.range.length - 1 // points at '{'
+
+            // Walk balanced braces starting from '{'
+            var depth = 0
+            var inString = false
+            var escaped = false
+            var idx = jsonStart
+            var jsonEnd: Int?
+
+            while idx < ns.length {
+                let ch = ns.character(at: idx)
+                if inString {
+                    if escaped {
+                        escaped = false
+                    } else if ch == 0x5C { // '\'
+                        escaped = true
+                    } else if ch == 0x22 { // '"'
+                        inString = false
+                    }
+                } else {
+                    if ch == 0x22 {
+                        inString = true
+                    } else if ch == 0x7B { // '{'
+                        depth += 1
+                    } else if ch == 0x7D { // '}'
+                        depth -= 1
+                        if depth == 0 {
+                            jsonEnd = idx + 1
+                            break
+                        }
+                    }
+                }
+                idx += 1
+            }
+
+            if let end = jsonEnd {
+                // Append text preceding this TOOL_CALL: marker
+                output += ns.substring(with: NSRange(location: cursor, length: matchStart - cursor))
+                let jsonStr = ns.substring(with: NSRange(location: jsonStart, length: end - jsonStart))
+                let raw = RawToolInvocation(id: "plain-tool-\(UUID().uuidString.prefix(8))", name: "", rawJSON: jsonStr)
+                if let parsed = parseRawToolCall(raw, mode: mode) {
+                    onParsed(parsed)
+                }
+                cursor = end
+                // Trim single trailing newline left after stripping the TOOL_CALL line
+                if cursor < ns.length && ns.character(at: cursor) == 0x0D { cursor += 1 }
+                if cursor < ns.length && ns.character(at: cursor) == 0x0A { cursor += 1 }
+            } else {
+                // Unclosed JSON — keep moving past marker so we never hang
+                output += ns.substring(with: NSRange(location: cursor, length: match.range.length))
+                cursor = match.range.location + match.range.length
+            }
+        }
+
+        return output
+    }
+
+    static func findCompletedPlainReadOnlyToolCall(in rawText: String, mode: WorkspaceMode) -> Bool {
+        var found = false
+        _ = extractPlainToolCallLines(from: rawText, mode: mode) { parsed in
+            if parsed.isReadOnlyAutoRunnable {
+                found = true
+            }
+        }
+        return found
+    }
+
     private static func toActionBlock(_ parsed: ParsedToolKind) -> ParsedActionBlock? {
         switch parsed {
         case .readFile(let path, let explanation):
             return ParsedActionBlock(kind: .readFile, path: path, explanation: explanation ?? "Read project file for context", content: nil, command: nil)
-        case .editFile(let path, let content, let explanation):
-            return ParsedActionBlock(kind: .editFile, path: path, explanation: explanation, content: content, command: nil)
+        case .editFile(let path, let content, let oldText, let newText, let explanation):
+            return ParsedActionBlock(kind: .editFile, path: path, explanation: explanation, content: content, command: nil, oldText: oldText, newText: newText)
         case .createFile(let path, let content, let explanation):
             return ParsedActionBlock(kind: .createFile, path: path, explanation: explanation, content: content, command: nil)
         case .runCommand(let command, let explanation):
@@ -816,17 +1065,6 @@ final class LLMClient {
         var corePrompt = """
         You are ThinkCode Studio, a fast, precise, native macOS AI coding and architecture assistant.
         Give clear, concise, technically accurate responses with Markdown formatting and fenced code blocks.
-
-        FAST WORKSPACE NAVIGATION TOOLS (auto-executed read-only, up to 8 steps per turn):
-        Use these tools to inspect large repositories cleanly without wasting context:
-        - `search_code(query, file_pattern)` — fast regex/keyword search (top 40 `file:line: snippet` matches).
-        - `list_project_files(directory, max_depth)` — compact file tree + top-level symbol signatures.
-        - `read_file_range(path, start_line, end_line)` — read up to 250 lines at a time.
-
-        If native function calling is unavailable, you may invoke them with exact tags:
-        <search_code query="regex_or_keyword" file_pattern="*.swift" />
-        <list_project_files directory="." max_depth="3" />
-        <read_file_range path="relative/path" start_line="1" end_line="120" />
         """
 
         if let projectName {
@@ -839,35 +1077,43 @@ final class LLMClient {
         sections.append(corePrompt)
         var prompt = sections.joined(separator: "\n\n")
 
+        // Place plain-text TOOL_CALL: {...} instructions at the END of the system prompt
+        // (zero angle brackets to prevent tokenizer collisions on small local MLX models).
         switch mode {
         case .think:
             prompt += """
 
             CURRENT MODE: THINK / ARCHITECT (READ-ONLY)
-            - Focus strictly on reasoning, architecture, debugging logic, trade-offs, and planning.
-            - Use `search_code`, `list_project_files`, and `read_file_range` freely to verify exact code facts before answering.
-            - DO NOT propose file edits, file creations, or shell commands in this mode.
-            - Only if you need an entire file outside your attached context, emit:
-              <read_file path="relative/path/to/file" explanation="Why you need to read it" />
+            - Focus on reasoning, architecture, debugging logic, trade-offs, and planning.
+            - DO NOT call `run_command`, `write_file`, or `edit_file` in Think Mode.
+
+            TOOL CALLING RULES (CRITICAL):
+            - NEVER use angle brackets (`<tool_call>` or `<|...|>` tokens) — output a plain single line starting with `TOOL_CALL: ` followed by valid JSON!
+            - NEVER say "Let me search/pull/check the code" without IMMEDIATELY outputting the `TOOL_CALL:` line in the exact same message!
+            - Read-only inspection tools (auto-executed immediately, up to 8 steps):
+              TOOL_CALL: {"name": "search_code", "args": {"query": "MemoryService"}}
+              TOOL_CALL: {"name": "read_file_range", "args": {"path": "Sources/ThinkCodeStudio/Services/MemoryService.swift", "start_line": 1, "end_line": 150}}
+              TOOL_CALL: {"name": "list_project_files", "args": {"directory": ".", "max_depth": 3}}
+            - After outputting a `TOOL_CALL:` line, stop and wait for `[TOOL RESULT]`. Never fabricate file contents.
             """
         case .code:
             prompt += """
 
             CURRENT MODE: CODE / BUILD
-            - First use `search_code`, `list_project_files`, and `read_file_range` to locate the exact files and lines you need.
-            - Never assume edits or commands run automatically — the user reviews and approves every change.
-            - Use these exact tags (or native tool calls) to present interactive permission cards:
-              1. Modify an existing file (FULL updated file content):
-                 <propose_edit path="relative/path/to/file" explanation="Summary of change">
-                 ...complete file content...
-                 </propose_edit>
-              2. Create a new file:
-                 <create_file path="relative/path/to/newfile" explanation="Purpose of new file">
-                 ...complete file content...
-                 </create_file>
-              3. Run a shell command in the integrated terminal:
-                 <run_command explanation="Why this command should be run">npm test</run_command>
-            - Put clear prose explaining your plan before any tags.
+            - Never assume edits or commands run automatically — the user reviews and approves every action card.
+
+            TOOL CALLING RULES (CRITICAL):
+            - NEVER use angle brackets (`<tool_call>` or `<|...|>` tokens) — output a plain single line starting with `TOOL_CALL: ` followed by valid JSON!
+            - NEVER say "Let me search/pull/check the code" without IMMEDIATELY outputting the `TOOL_CALL:` line in the exact same message!
+            - Read-only inspection tools (auto-executed immediately, up to 8 steps):
+              TOOL_CALL: {"name": "search_code", "args": {"query": "MemoryService"}}
+              TOOL_CALL: {"name": "read_file_range", "args": {"path": "Sources/ThinkCodeStudio/Services/MemoryService.swift", "start_line": 1, "end_line": 150}}
+              TOOL_CALL: {"name": "list_project_files", "args": {"directory": ".", "max_depth": 3}}
+            - Action tools (show interactive User Approval Cards):
+              TOOL_CALL: {"name": "run_command", "args": {"command": "swift build"}}
+              TOOL_CALL: {"name": "write_file", "args": {"path": "path/to/file", "content": "..."}}
+              TOOL_CALL: {"name": "edit_file", "args": {"path": "path/to/file", "old_text": "...", "new_text": "..."}}
+            - After outputting a `TOOL_CALL:` line, stop and wait for `[TOOL RESULT]` or user approval.
             """
         }
 
@@ -882,6 +1128,8 @@ final class LLMClient {
         reasoningEffort: ThinkingEffort? = nil,
         includeTools: Bool = true,
         includeReasoningEffort: Bool = true,
+        includeRepetitionPenalty: Bool = true,
+        shouldStopEarly: @escaping @MainActor () -> Bool = { false },
         onDelta: @escaping @MainActor (LLMStreamDelta) -> Void
     ) async throws -> LLMStreamResult {
         guard let url = provider.chatCompletionsURL else {
@@ -907,12 +1155,22 @@ final class LLMClient {
             "model": provider.selectedModel,
             "messages": messages,
             "stream": true,
-            "temperature": provider.temperature
+            "temperature": provider.temperature,
+            "max_tokens": 4096
         ]
+        if includeRepetitionPenalty {
+            body["repetition_penalty"] = 1.15
+        }
         if includeReasoningEffort, let effort = reasoningEffort {
             body["reasoning_effort"] = effort.rawValue
         }
-        if includeTools {
+        // Omit OpenAI `tools` array on local endpoints (localhost / 127.0.0.1 / MLX)
+        // so mlx_lm.server handles Inkling 2 Mini's chat template cleanly without token collisions.
+        // Do NOT send `skip_special_tokens: false`, as that causes control-token loops on MLX.
+        // Tool-call completion (`</tool_call>` outside thinking blocks) is detected live during streaming
+        // via `ThinkTagStreamSplitter` + `shouldStopEarly`, preventing premature stops mid-thinking.
+        let sendOpenAITools = includeTools && !provider.isLocalEndpoint
+        if sendOpenAITools {
             body["tools"] = openAIToolsSchema(for: mode)
             body["tool_choice"] = "auto"
         }
@@ -925,7 +1183,7 @@ final class LLMClient {
         } catch let err as URLError {
             if provider.isOfflineLocal {
                 throw LLMError.connectionFailed(
-                    "Could not reach \(provider.name) at \(provider.baseURL). Make sure Ollama is running (`ollama serve`) and model `\(provider.selectedModel)` is pulled."
+                    "Could not reach \(provider.name) at \(provider.baseURL). Make sure your local server (MLX / Ollama) is running and model `\(provider.selectedModel)` is loaded."
                 )
             }
             throw LLMError.connectionFailed(err.localizedDescription)
@@ -939,8 +1197,8 @@ final class LLMClient {
             }
             let trimmedError = errorBody.trimmingCharacters(in: .whitespacesAndNewlines)
 
-            // Automatic graceful fallback if a local Ollama model/endpoint does not support OpenAI `tools`
-            if includeTools && http.statusCode == 400 && trimmedError.lowercased().contains("tool") {
+            // Automatic graceful fallback if an endpoint does not support OpenAI `tools`
+            if sendOpenAITools && http.statusCode == 400 && trimmedError.lowercased().contains("tool") {
                 return try await streamChatCompletion(
                     provider: provider,
                     apiKey: apiKey,
@@ -949,6 +1207,8 @@ final class LLMClient {
                     reasoningEffort: reasoningEffort,
                     includeTools: false,
                     includeReasoningEffort: includeReasoningEffort,
+                    includeRepetitionPenalty: includeRepetitionPenalty,
+                    shouldStopEarly: shouldStopEarly,
                     onDelta: onDelta
                 )
             }
@@ -960,8 +1220,25 @@ final class LLMClient {
                     mode: mode,
                     messages: messages,
                     reasoningEffort: reasoningEffort,
-                    includeTools: includeTools,
+                    includeTools: sendOpenAITools,
                     includeReasoningEffort: false,
+                    includeRepetitionPenalty: includeRepetitionPenalty,
+                    shouldStopEarly: shouldStopEarly,
+                    onDelta: onDelta
+                )
+            }
+            // Automatic fallback if a cloud endpoint (e.g. OpenAI) rejects `repetition_penalty`
+            if includeRepetitionPenalty && http.statusCode == 400 && trimmedError.lowercased().contains("repetition_penalty") {
+                return try await streamChatCompletion(
+                    provider: provider,
+                    apiKey: apiKey,
+                    mode: mode,
+                    messages: messages,
+                    reasoningEffort: reasoningEffort,
+                    includeTools: sendOpenAITools,
+                    includeReasoningEffort: includeReasoningEffort,
+                    includeRepetitionPenalty: false,
+                    shouldStopEarly: shouldStopEarly,
                     onDelta: onDelta
                 )
             }
@@ -1052,6 +1329,9 @@ final class LLMClient {
 
             if !streamDelta.contentDelta.isEmpty || !streamDelta.reasoningDelta.isEmpty || streamDelta.finishReason != nil {
                 await onDelta(streamDelta)
+                if await shouldStopEarly() {
+                    break
+                }
             }
         }
 
@@ -1115,7 +1395,7 @@ final class LLMClient {
             "messages": apiMessages,
             "stream": false,
             "temperature": 0.1,
-            "max_tokens": 280
+            "max_tokens": 768
         ]
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 

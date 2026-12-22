@@ -92,6 +92,16 @@ struct LLMProviderConfig: Identifiable, Codable, Hashable {
         "provider-apikey-\(id.uuidString)"
     }
 
+    /// True for offline/local servers (`localhost`, `127.0.0.1`, `::1`, or `.local` hosts)
+    /// where OpenAI `tools` JSON should be omitted in favor of prompt-based `<tool_call>` XML.
+    var isLocalEndpoint: Bool {
+        if isOfflineLocal { return true }
+        guard let host = URL(string: baseURL.trimmingCharacters(in: .whitespacesAndNewlines))?.host?.lowercased() else {
+            return false
+        }
+        return host == "localhost" || host == "127.0.0.1" || host == "::1" || host.hasSuffix(".local")
+    }
+
     var chatCompletionsURL: URL? {
         var trimmed = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         while trimmed.hasSuffix("/") { trimmed.removeLast() }

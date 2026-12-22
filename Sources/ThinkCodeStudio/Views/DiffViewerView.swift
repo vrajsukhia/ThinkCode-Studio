@@ -125,8 +125,11 @@ struct DiffViewerView: View {
         switch status {
         case .accepted: (label, color) = ("Applied", .green)
         case .rejected: (label, color) = ("Rejected", .red)
-        case .executed: (label, color) = ("Executed", .blue)
+        case .running: (label, color) = ("Running…", .accentColor)
+        case .executed: (label, color) = ("Executed", .green)
         case .failed: (label, color) = ("Failed", .orange)
+        case .stopped: (label, color) = ("Stopped", .yellow)
+        case .skipped: (label, color) = ("Skipped", .secondary)
         case .pending: (label, color) = ("Pending", .secondary)
         }
         return Text(label)

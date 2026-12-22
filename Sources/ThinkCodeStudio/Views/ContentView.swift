@@ -268,6 +268,33 @@ struct ContentView: View {
         // Pane Toggles
         ToolbarItemGroup(placement: .primaryAction) {
             Button {
+                vm.clearChat()
+            } label: {
+                Image(systemName: "plus.message")
+                    .foregroundStyle(.secondary)
+            }
+            .help("New Chat (⌘⇧N)")
+
+            Button {
+                vm.showChatHistoryPopover.toggle()
+            } label: {
+                Image(systemName: "clock.arrow.circlepath")
+                    .foregroundStyle(vm.showChatHistoryPopover ? Color.accentColor : Color.secondary)
+            }
+            .popover(isPresented: $vm.showChatHistoryPopover, arrowEdge: .bottom) {
+                ChatHistoryPopoverView(vm: vm)
+            }
+            .help("Chat History (⌘H)")
+
+            Button {
+                vm.copyFullChatToClipboard()
+            } label: {
+                Image(systemName: "doc.on.clipboard")
+                    .foregroundStyle(.secondary)
+            }
+            .help("Copy Full Chat")
+
+            Button {
                 vm.showMemorySheet = true
             } label: {
                 Image(systemName: "brain.head.profile")

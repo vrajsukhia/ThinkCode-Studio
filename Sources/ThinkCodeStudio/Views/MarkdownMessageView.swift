@@ -6,101 +6,106 @@ struct MarkdownMessageView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ForEach(Array(parseBlocks(text).enumerated()), id: \.offset) { _, block in
-                switch block {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(Array(parseSections(text).enumerated()), id: \.offset) { _, section in
+                switch section {
+                case .prose(let attributed):
+                    Text(attributed)
+                        .lineSpacing(4)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .textSelection(.enabled)
                 case .codeBlock(let language, let code):
                     CodeBlockCard(language: language, code: code, isDark: colorScheme == .dark)
-                case .heading(let level, let content):
-                    inlineMarkdown(content)
-                        .font(.system(size: headingSize(level), weight: .semibold))
-                        .padding(.top, level == 1 ? 4 : 2)
-                case .bullet(let content):
-                    HStack(alignment: .top, spacing: 7) {
-                        Text("•")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                        inlineMarkdown(content)
-                            .font(.system(size: 13))
-                            .lineSpacing(3)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .padding(.leading, 4)
-                case .quote(let content):
-                    HStack(spacing: 8) {
-                        RoundedRectangle(cornerRadius: 2)
-                            .fill(Color.accentColor.opacity(0.6))
-                            .frame(width: 3)
-                        inlineMarkdown(content)
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .padding(.vertical, 2)
-                case .paragraph(let content):
-                    inlineMarkdown(content)
-                        .font(.system(size: 13))
-                        .lineSpacing(3.5)
-                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
         }
         .textSelection(.enabled)
     }
 
-    private func headingSize(_ level: Int) -> CGFloat {
-        switch level {
-        case 1: return 17
-        case 2: return 15
-        default: return 13.5
-        }
-    }
-
-    private func inlineMarkdown(_ raw: String) -> Text {
-        if let attr = try? AttributedString(
-            markdown: raw,
-            options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        ) {
-            return Text(attr)
-        }
-        return Text(raw)
-    }
-
-    private enum MarkdownBlock {
-        case paragraph(String)
-        case heading(level: Int, String)
-        case bullet(String)
-        case quote(String)
+    private enum MarkdownSection {
+        case prose(AttributedString)
         case codeBlock(language: String, code: String)
     }
 
-    private func parseBlocks(_ source: String) -> [MarkdownBlock] {
-        var blocks: [MarkdownBlock] = []
+    /// Merges consecutive headings, paragraphs, lists, and blockquotes into a single
+    /// unified `AttributedString` so macOS drag-selection flows freely across sections.
+    private func parseSections(_ source: String) -> [MarkdownSection] {
+        var sections: [MarkdownSection] = []
         let lines = source.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
 
         var inCode = false
         var codeLang = ""
         var codeLines: [String] = []
-        var paraLines: [String] = []
+        var proseAccumulator = AttributedString()
+        var hasProseContent = false
 
-        func flushParagraph() {
-            let joined = paraLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-            if !joined.isEmpty {
-                blocks.append(.paragraph(joined))
+        func appendLinebreakIfNeeded(_ spacing: String = "\n\n") {
+            if hasProseContent {
+                proseAccumulator.append(AttributedString(spacing))
             }
-            paraLines.removeAll()
         }
 
+        func flushProse() {
+            if hasProseContent {
+                sections.append(.prose(proseAccumulator))
+                proseAccumulator = AttributedString()
+                hasProseContent = false
+            }
+        }
+
+        func makeInline(_ raw: String, fontSize: CGFloat, weight: Font.Weight = .regular, color: Color? = nil) -> AttributedString {
+            var attr: AttributedString
+            if let parsed = try? AttributedString(
+                markdown: raw,
+                options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+            ) {
+                attr = parsed
+            } else {
+                attr = AttributedString(raw)
+            }
+            let runSnapshots = attr.runs.map { ($0.range, $0.inlinePresentationIntent ?? []) }
+            for (range, intent) in runSnapshots {
+                if intent.contains(.code) {
+                    attr[range].font = .system(size: max(11, fontSize - 0.5), weight: weight, design: .monospaced)
+                    attr[range].backgroundColor = Color.primary.opacity(0.08)
+                } else if intent.contains(.stronglyEmphasized) {
+                    attr[range].font = .system(size: fontSize, weight: .bold)
+                } else if intent.contains(.emphasized) {
+                    attr[range].font = .system(size: fontSize, weight: weight).italic()
+                } else {
+                    attr[range].font = .system(size: fontSize, weight: weight)
+                }
+                if let color {
+                    attr[range].foregroundColor = color
+                }
+            }
+            return attr
+        }
+
+        var paraLines: [String] = []
+        func flushParagraph() {
+            let joined = paraLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            paraLines.removeAll()
+            guard !joined.isEmpty else { return }
+            appendLinebreakIfNeeded("\n\n")
+            proseAccumulator.append(makeInline(joined, fontSize: 13))
+            hasProseContent = true
+        }
+
+        var lastWasListItem = false
         for line in lines {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if trimmed.hasPrefix("```") {
+                flushParagraph()
+                lastWasListItem = false
                 if inCode {
-                    blocks.append(.codeBlock(language: codeLang, code: codeLines.joined(separator: "\n")))
+                    flushProse()
+                    sections.append(.codeBlock(language: codeLang, code: codeLines.joined(separator: "\n")))
                     codeLines.removeAll()
                     codeLang = ""
                     inCode = false
                 } else {
-                    flushParagraph()
+                    flushProse()
                     codeLang = String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces)
                     inCode = true
                 }
@@ -114,35 +119,63 @@ struct MarkdownMessageView: View {
 
             if trimmed.isEmpty {
                 flushParagraph()
+                lastWasListItem = false
                 continue
             }
 
             if trimmed.hasPrefix("### ") {
                 flushParagraph()
-                blocks.append(.heading(level: 3, String(trimmed.dropFirst(4))))
+                lastWasListItem = false
+                appendLinebreakIfNeeded("\n\n")
+                proseAccumulator.append(makeInline(String(trimmed.dropFirst(4)), fontSize: 13.5, weight: .semibold))
+                hasProseContent = true
             } else if trimmed.hasPrefix("## ") {
                 flushParagraph()
-                blocks.append(.heading(level: 2, String(trimmed.dropFirst(3))))
+                lastWasListItem = false
+                appendLinebreakIfNeeded("\n\n")
+                proseAccumulator.append(makeInline(String(trimmed.dropFirst(3)), fontSize: 15, weight: .semibold))
+                hasProseContent = true
             } else if trimmed.hasPrefix("# ") {
                 flushParagraph()
-                blocks.append(.heading(level: 1, String(trimmed.dropFirst(2))))
+                lastWasListItem = false
+                appendLinebreakIfNeeded("\n\n")
+                proseAccumulator.append(makeInline(String(trimmed.dropFirst(2)), fontSize: 17, weight: .semibold))
+                hasProseContent = true
             } else if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") {
                 flushParagraph()
-                blocks.append(.bullet(String(trimmed.dropFirst(2))))
+                appendLinebreakIfNeeded(lastWasListItem ? "\n" : "\n\n")
+                proseAccumulator.append(makeInline("•  " + String(trimmed.dropFirst(2)), fontSize: 13))
+                hasProseContent = true
+                lastWasListItem = true
+            } else if let dotRange = trimmed.range(of: #"^\d+\.\s+"#, options: .regularExpression) {
+                flushParagraph()
+                let numPart = trimmed[..<dotRange.upperBound].trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: ".")))
+                let rest = String(trimmed[dotRange.upperBound...])
+                appendLinebreakIfNeeded(lastWasListItem ? "\n" : "\n\n")
+                proseAccumulator.append(makeInline("\(numPart). \(rest)", fontSize: 13))
+                hasProseContent = true
+                lastWasListItem = true
             } else if trimmed.hasPrefix("> ") {
                 flushParagraph()
-                blocks.append(.quote(String(trimmed.dropFirst(2))))
+                lastWasListItem = false
+                appendLinebreakIfNeeded("\n\n")
+                proseAccumulator.append(makeInline("│ " + String(trimmed.dropFirst(2)), fontSize: 12.5, color: .secondary))
+                hasProseContent = true
             } else {
+                lastWasListItem = false
                 paraLines.append(line)
             }
         }
 
         if inCode && !codeLines.isEmpty {
-            blocks.append(.codeBlock(language: codeLang, code: codeLines.joined(separator: "\n")))
+            flushProse()
+            sections.append(.codeBlock(language: codeLang, code: codeLines.joined(separator: "\n")))
+        } else {
+            flushParagraph()
+            flushProse()
         }
-        flushParagraph()
 
-        return blocks
+        return sections
     }
 }
 

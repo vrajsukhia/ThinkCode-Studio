@@ -97,6 +97,11 @@ struct ThinkCodeStudioApp: App {
             }
 
             CommandMenu("AI") {
+                Button("Chat History…") {
+                    vm.showChatHistoryPopover.toggle()
+                }
+                .keyboardShortcut("h", modifiers: .command)
+
                 Button("Memory & Rules…") {
                     vm.showMemorySheet = true
                 }
