@@ -166,6 +166,9 @@ struct ChatMessage: Identifiable, Equatable {
     var modelLabel: String?
     var modeUsed: WorkspaceMode?
     var isCommandFeedback: Bool
+    var responseDurationSeconds: Double?
+    var inputTokens: Int?
+    var outputTokens: Int?
 
     init(
         id: UUID = UUID(),
@@ -184,7 +187,10 @@ struct ChatMessage: Identifiable, Equatable {
         createdAt: Date = Date(),
         modelLabel: String? = nil,
         modeUsed: WorkspaceMode? = nil,
-        isCommandFeedback: Bool = false
+        isCommandFeedback: Bool = false,
+        responseDurationSeconds: Double? = nil,
+        inputTokens: Int? = nil,
+        outputTokens: Int? = nil
     ) {
         self.id = id
         self.role = role
@@ -203,6 +209,28 @@ struct ChatMessage: Identifiable, Equatable {
         self.modelLabel = modelLabel
         self.modeUsed = modeUsed
         self.isCommandFeedback = isCommandFeedback
+        self.responseDurationSeconds = responseDurationSeconds
+        self.inputTokens = inputTokens
+        self.outputTokens = outputTokens
+    }
+
+    var formattedStatsBadge: String? {
+        var parts: [String] = []
+        if let d = responseDurationSeconds, d > 0 {
+            parts.append(String(format: "⚡ %.1fs", d))
+        }
+        if let inp = inputTokens, let out = outputTokens, (inp > 0 || out > 0) {
+            let total = inp + out
+            parts.append("\(Self.compactTokenCount(inp)) in · \(Self.compactTokenCount(out)) out (\(Self.compactTokenCount(total)) tok)")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    private static func compactTokenCount(_ value: Int) -> String {
+        if value >= 1000 {
+            return String(format: "%.1fk", Double(value) / 1000.0)
+        }
+        return "\(value)"
     }
 
     var formattedThinkingDuration: String? {

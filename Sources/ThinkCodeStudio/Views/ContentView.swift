@@ -233,10 +233,10 @@ struct ContentView: View {
             .padding(.horizontal, 7)
             .padding(.vertical, 3)
             .background(Capsule().fill(vm.telemetryTintColor.opacity(0.11)))
-            .help("Active prompt context size (estimated from characters ÷ 4) and live mlx_lm.server RSS RAM usage. Green <10k · Amber 10k–16k · Red >16k.")
+            .help("Context tokens · MLX model RAM used / total usable RAM available")
 
             Button {
-                Task { await vm.summarizeAndCleanContext() }
+                vm.cleanContextNow()
             } label: {
                 if vm.isCleaningContext {
                     ProgressView()
@@ -247,7 +247,7 @@ struct ContentView: View {
                 }
             }
             .disabled(vm.isCleaningContext)
-            .help("Summarize & Clean Context (save checkpoint to session_summaries.md, purge raw tool outputs & older turns)")
+            .help("Clean Context (instant 0ms purge of raw tool outputs & older turns while keeping Chat Summary)")
         }
 
         // Model Switcher Dropdown

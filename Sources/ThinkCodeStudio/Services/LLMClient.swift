@@ -36,6 +36,8 @@ struct RawToolInvocation: Equatable {
 struct LLMStreamResult {
     var toolCalls: [RawToolInvocation] = []
     var finishReason: String?
+    var promptTokens: Int = 0
+    var completionTokens: Int = 0
 }
 
 enum ParsedToolKind: Equatable {
@@ -1255,13 +1257,46 @@ final class LLMClient {
         }
     }
 
+    /// Extracts and strips `<!-- TURN_SUMMARY: ... -->` HTML comment tags (including incomplete streaming tails).
+    static func extractTurnSummary(from text: String) -> (cleanText: String, summary: String?) {
+        var extracted: String?
+        let pattern = #"<!--\s*TURN_SUMMARY:\s*([\s\S]*?)-->"#
+        var cleaned = text
+
+        if let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) {
+            let ns = text as NSString
+            let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
+            if let last = matches.last, last.numberOfRanges > 1 {
+                let raw = ns.substring(with: last.range(at: 1))
+                    .replacingOccurrences(of: "\n", with: " ")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if !raw.isEmpty {
+                    extracted = raw
+                }
+            }
+            let mutable = NSMutableString(string: text)
+            for match in matches.reversed() {
+                mutable.replaceCharacters(in: match.range, with: "")
+            }
+            cleaned = mutable as String
+        }
+
+        // Also hide partial unclosed `<!-- TURN_SUMMARY:` tails while streaming
+        if let partialRange = cleaned.range(of: #"<!--\s*TURN_SUMMARY[\s\S]*$"#, options: [.regularExpression, .caseInsensitive]) {
+            cleaned.removeSubrange(partialRange)
+        }
+
+        return (cleaned.trimmingCharacters(in: .whitespacesAndNewlines), extracted)
+    }
+
     func buildSystemPrompt(
         mode: WorkspaceMode,
         projectName: String?,
         projectStructure: String?,
         userRules: String? = nil,
         recentSessionMemory: String? = nil,
-        currentSessionSummary: String? = nil,
+        chatSummary: String? = nil,
+        sequentialSessionSummaries: [String] = [],
         workspaceStack: String? = nil,
         expertProfile: ExpertProfile? = nil
     ) -> String {
@@ -1284,17 +1319,32 @@ final class LLMClient {
 
         if let memory = recentSessionMemory?.trimmingCharacters(in: .whitespacesAndNewlines), !memory.isEmpty {
             sections.append("""
-            [RECENT SESSION MEMORY]
+            [RECENT CHAT MEMORY (OTHER CHATS)]
             \(memory)
             """)
         }
 
-        if let liveSummary = currentSessionSummary?.trimmingCharacters(in: .whitespacesAndNewlines), !liveSummary.isEmpty {
+        if let earlier = chatSummary?.trimmingCharacters(in: .whitespacesAndNewlines), !earlier.isEmpty {
             sections.append("""
-            [CURRENT SESSION SUMMARY — START TO NOW]
-            \(liveSummary)
+            [CHAT SUMMARY (EARLIER STEPS)]
+            \(earlier)
             """)
         }
+
+        let cleanSteps = sequentialSessionSummaries
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        if !cleanSteps.isEmpty {
+            sections.append("""
+            [THIS CHAT SUMMARY — STEPS 1..N]
+            \(cleanSteps.joined(separator: "\n"))
+            If the user asks to continue or proceed, immediately resume from the exact `Next:` point in the latest step without repeating completed work.
+            """)
+        }
+
+        sections.append("""
+        MEMORY RECALL RULE: When the user asks what was discussed earlier in this chat or in a previous chat, answer directly and concisely in 3–5 crisp bullets from `[THIS CHAT SUMMARY]` or `[RECENT CHAT MEMORY (OTHER CHATS)]` WITHOUT calling any tools and WITHOUT lengthy deliberation.
+        """)
 
         var corePrompt = """
         You are ThinkCode Studio, a fast, precise, native macOS AI coding and architecture assistant.
@@ -1404,6 +1454,11 @@ final class LLMClient {
         \(expertExamples)
 
         CRITICAL TOOL EXECUTION RULE: When you need to search, read, edit, or run a command, NEVER write conversational intros like 'I'll inspect the files first' or 'Let me check'. Output ONLY the ` ```tool ` fenced block immediately on line 1 with ZERO text before or after it.
+
+        INLINE TURN SUMMARY (ALWAYS APPEND TO FINAL VISIBLE REPLY):
+        End EVERY final visible response (when NOT emitting a ` ```tool ` block) with this single hidden HTML comment line containing 2–3 concise semicolon-separated points naming the exact files/methods (max 45 words total):
+        <!-- TURN_SUMMARY: Goal: <user intent> | Details: <key files, methods, or changes in ≤25 words> | Next: <exact next step + target filename> -->
+        Example: <!-- TURN_SUMMARY: Goal: Trace terminal undo flow | Details: Traced PTYTerminalSession.swift & CheckpointService.swift; verified snapshot restore logic | Next: Inspect CommandRunnerService.swift -->
         """
 
         return prompt
@@ -1444,8 +1499,9 @@ final class LLMClient {
             "model": provider.selectedModel,
             "messages": messages,
             "stream": true,
+            "stream_options": ["include_usage": true],
             "temperature": provider.temperature,
-            "max_tokens": 4096
+            "max_tokens": 8192
         ]
         if includeRepetitionPenalty {
             body["repetition_penalty"] = 1.15
@@ -1534,9 +1590,12 @@ final class LLMClient {
             throw LLMError.httpError(http.statusCode, trimmedError)
         }
 
-        // Accumulate streaming OpenAI tool_calls by index
+        // Accumulate streaming OpenAI tool_calls by index and track token usage
         var toolCallBuffers: [Int: (id: String, name: String, arguments: String)] = [:]
         var finishReason: String?
+        var promptTokens: Int?
+        var completionTokens: Int?
+        var streamedOutputChars = 0
 
         for try await rawLine in bytes.lines {
             try Task.checkCancellation()
@@ -1559,6 +1618,16 @@ final class LLMClient {
                 throw LLMError.connectionFailed(msg)
             }
 
+            // Capture usage BEFORE checking choices (final SSE usage chunk often has empty choices: [])
+            if let usage = json["usage"] as? [String: Any] {
+                if let pt = usage["prompt_tokens"] as? Int {
+                    promptTokens = pt
+                }
+                if let ct = usage["completion_tokens"] as? Int {
+                    completionTokens = ct
+                }
+            }
+
             guard let choices = json["choices"] as? [[String: Any]],
                   let first = choices.first else {
                 continue
@@ -1573,11 +1642,14 @@ final class LLMClient {
             if let delta = first["delta"] as? [String: Any] {
                 if let reasoning = delta["reasoning_content"] as? String {
                     streamDelta.reasoningDelta = reasoning
+                    streamedOutputChars += reasoning.count
                 } else if let reasoning = delta["reasoning"] as? String {
                     streamDelta.reasoningDelta = reasoning
+                    streamedOutputChars += reasoning.count
                 }
                 if let content = delta["content"] as? String {
                     streamDelta.contentDelta = content
+                    streamedOutputChars += content.count
                 }
                 if let toolCalls = delta["tool_calls"] as? [[String: Any]] {
                     for (fallbackIdx, tc) in toolCalls.enumerated() {
@@ -1628,7 +1700,16 @@ final class LLMClient {
             .sorted { $0.key < $1.key }
             .map { RawToolInvocation(id: $0.value.id, name: $0.value.name, rawJSON: $0.value.arguments) }
 
-        return LLMStreamResult(toolCalls: orderedCalls, finishReason: finishReason)
+        let fallbackInputChars = messages.reduce(0) { $0 + ($1["content"]?.count ?? 0) }
+        let resolvedPromptTokens = promptTokens ?? max(1, fallbackInputChars / 4)
+        let resolvedCompletionTokens = completionTokens ?? max(0, streamedOutputChars / 4)
+
+        return LLMStreamResult(
+            toolCalls: orderedCalls,
+            finishReason: finishReason,
+            promptTokens: resolvedPromptTokens,
+            completionTokens: resolvedCompletionTokens
+        )
     }
 
     func summarizeConversation(
@@ -1660,21 +1741,21 @@ final class LLMClient {
         let userContent: String
         if !trimmedExisting.isEmpty {
             systemInstruction = """
-            Merge the existing session summary with the new conversation turns into strictly at most \(maxBullets) ultra-concise markdown bullet points (`- ...`).
-            Cover: Original Goal, Key Decisions, Files Changed, and Next Step (~250 tokens max).
+            Compress the existing chat summary and earlier step summaries into at most \(maxBullets) ultra-short markdown bullet points (`- ...`), strictly ≤400 characters total.
+            Preserve only core goal, key decisions, and files touched.
             Output ONLY the bullet points — no heading, no intro, no outro.
             """
             userContent = """
             \(topicHint)Existing Summary:
             \(trimmedExisting)
 
-            New Turns:
+            Earlier Steps:
             \(transcript)
             """
         } else {
             systemInstruction = """
-            Summarize this coding/architecture session into 3 to \(maxBullets) very concise markdown bullet points (`- ...`).
-            Capture only concrete decisions, files inspected or edited, bugs fixed, and next steps.
+            Summarize this coding/architecture session into 3 to \(maxBullets) ultra-short point-to-point markdown bullet points (`- ...`), strictly ≤400 characters total.
+            Always end with: `Done: <summary> | Next: <exact next step>`
             Output ONLY the bullet points — no heading, no intro, no outro.
             """
             userContent = "\(topicHint)Conversation:\n\(transcript)"

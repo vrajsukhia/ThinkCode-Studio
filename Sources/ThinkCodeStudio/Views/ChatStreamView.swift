@@ -5,6 +5,8 @@ struct ChatStreamView: View {
     @ObservedObject var vm: WorkspaceViewModel
     @State private var isComposerFocused = false
     @State private var composerHeight: CGFloat = 36
+    @State private var isScrolledUp = false
+    @State private var scrollToBottomTrigger = 0
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -19,21 +21,58 @@ struct ChatStreamView: View {
             chatHeader
             Divider()
 
-            ChatTranscriptRepresentable(
-                messages: vm.messages,
-                isDark: colorScheme == .dark,
-                isGenerating: vm.isGenerating,
-                onToggleThinking: { msgID in
-                    vm.toggleThinkingExpanded(messageID: msgID)
-                },
-                onToggleTool: { msgID, actID in
-                    vm.toggleToolActivityExpanded(messageID: msgID, activityID: actID)
-                },
-                onCopyText: { label, _ in
-                    vm.showBanner(label, kind: .success, autoDismiss: 1.4)
+            ZStack(alignment: .bottomTrailing) {
+                ChatTranscriptRepresentable(
+                    messages: vm.messages,
+                    isDark: colorScheme == .dark,
+                    isGenerating: vm.isGenerating,
+                    scrollToBottomTrigger: scrollToBottomTrigger,
+                    onScrolledAwayFromBottom: { scrolledUp in
+                        isScrolledUp = scrolledUp
+                    },
+                    onToggleThinking: { msgID in
+                        vm.toggleThinkingExpanded(messageID: msgID)
+                    },
+                    onToggleTool: { msgID, actID in
+                        vm.toggleToolActivityExpanded(messageID: msgID, activityID: actID)
+                    },
+                    onCopyText: { label, _ in
+                        vm.showBanner(label, kind: .success, autoDismiss: 1.4)
+                    }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                if isScrolledUp {
+                    Button {
+                        scrollToBottomTrigger += 1
+                        isScrolledUp = false
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.down")
+                                .font(.system(size: 10, weight: .bold))
+                            Text("Latest")
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(
+                            Capsule()
+                                .fill(Color(nsColor: .controlBackgroundColor).opacity(0.95))
+                                .shadow(color: .black.opacity(0.22), radius: 6, y: 2)
+                        )
+                        .overlay(
+                            Capsule()
+                                .stroke(Color.primary.opacity(0.14), lineWidth: 1)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.trailing, 16)
+                    .padding(.bottom, 12)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
-            )
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .animation(.easeInOut(duration: 0.16), value: isScrolledUp)
 
             if !activeActionCards.isEmpty {
                 Divider()

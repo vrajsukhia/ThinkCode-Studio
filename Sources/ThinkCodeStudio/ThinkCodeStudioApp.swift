@@ -24,7 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         Task { @MainActor in
-            await vm.summarizeBeforeQuit()
+            await vm.syncSessionSummary(timeoutInterval: 3.5)
             NSApp.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater

@@ -39,6 +39,9 @@ struct SavedChatMessage: Codable, Equatable {
     let modelLabel: String?
     let modeUsed: WorkspaceMode?
     let isCommandFeedback: Bool
+    let responseDurationSeconds: Double?
+    let inputTokens: Int?
+    let outputTokens: Int?
 }
 
 struct SavedChatSession: Codable, Identifiable, Equatable {
@@ -49,6 +52,8 @@ struct SavedChatSession: Codable, Identifiable, Equatable {
     let createdAt: Date
     var updatedAt: Date
     var messages: [SavedChatMessage]
+    var chatSummary: String?
+    var sessionSummaries: [String]?
 }
 
 struct ChatSessionSummary: Identifiable, Equatable {
@@ -58,6 +63,14 @@ struct ChatSessionSummary: Identifiable, Equatable {
     let projectPath: String?
     let updatedAt: Date
     let messageCount: Int
+    var chatSummary: String?
+    var sessionSummaries: [String]?
+
+    var hasSummaries: Bool {
+        let hasChat = !(chatSummary?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        let hasSession = sessionSummaries?.contains(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) ?? false
+        return hasChat || hasSession
+    }
 
     enum DateBucket: String, CaseIterable, Identifiable {
         case today = "Today"
@@ -136,7 +149,9 @@ final class ChatHistoryService {
         sessionID: UUID,
         title: String,
         projectURL: URL?,
-        messages: [ChatMessage]
+        messages: [ChatMessage],
+        chatSummary: String? = nil,
+        sessionSummaries: [String]? = nil
     ) {
         let substantive = messages.filter { $0.modelLabel != "ThinkCode Studio" }
         guard !substantive.isEmpty else { return }
@@ -181,7 +196,10 @@ final class ChatHistoryService {
                 createdAt: msg.createdAt,
                 modelLabel: msg.modelLabel,
                 modeUsed: msg.modeUsed,
-                isCommandFeedback: msg.isCommandFeedback
+                isCommandFeedback: msg.isCommandFeedback,
+                responseDurationSeconds: msg.responseDurationSeconds,
+                inputTokens: msg.inputTokens,
+                outputTokens: msg.outputTokens
             )
         }
 
@@ -198,6 +216,9 @@ final class ChatHistoryService {
             preservedTitle = candidate.isEmpty ? "New Chat" : candidate
         }
 
+        let preservedChatSummary: String? = chatSummary ?? existing?.chatSummary
+        let preservedSessionSummaries: [String]? = sessionSummaries ?? existing?.sessionSummaries
+
         let session = SavedChatSession(
             id: sessionID,
             title: preservedTitle,
@@ -205,7 +226,9 @@ final class ChatHistoryService {
             projectPath: projectURL?.standardizedFileURL.path,
             createdAt: preservedCreatedAt,
             updatedAt: Date(),
-            messages: savedMessages
+            messages: savedMessages,
+            chatSummary: preservedChatSummary,
+            sessionSummaries: preservedSessionSummaries
         )
 
         if let data = try? encoder.encode(session) {
@@ -267,7 +290,10 @@ final class ChatHistoryService {
                 createdAt: s.createdAt,
                 modelLabel: s.modelLabel,
                 modeUsed: s.modeUsed,
-                isCommandFeedback: s.isCommandFeedback
+                isCommandFeedback: s.isCommandFeedback,
+                responseDurationSeconds: s.responseDurationSeconds,
+                inputTokens: s.inputTokens,
+                outputTokens: s.outputTokens
             )
         }
     }
@@ -295,7 +321,9 @@ final class ChatHistoryService {
                     projectName: session.projectName,
                     projectPath: session.projectPath,
                     updatedAt: session.updatedAt,
-                    messageCount: userAndAssistantCount
+                    messageCount: userAndAssistantCount,
+                    chatSummary: session.chatSummary,
+                    sessionSummaries: session.sessionSummaries
                 )
             )
         }

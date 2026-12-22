@@ -6,7 +6,7 @@ struct MemorySettingsView: View {
 
     enum Tab: String, CaseIterable, Identifiable {
         case rules = "My Profile & Rules"
-        case history = "Session History Log"
+        case history = "Chat Summary"
         var id: String { rawValue }
     }
 
@@ -144,7 +144,7 @@ struct MemorySettingsView: View {
     private var historyTab: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Label("session_summaries.md", systemImage: "clock.arrow.circlepath")
+                Label("chat_summaries.md", systemImage: "clock.arrow.circlepath")
                     .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
                     .foregroundStyle(.secondary)
 
@@ -162,7 +162,7 @@ struct MemorySettingsView: View {
 
                 Button {
                     Task {
-                        let result = await vm.summarizeCurrentChatNow()
+                        let result = await vm.syncSessionSummary(timeoutInterval: 30)
                         showStatus(result.message, isError: !result.success)
                     }
                 } label: {
@@ -188,10 +188,10 @@ struct MemorySettingsView: View {
                     Image(systemName: "tray")
                         .font(.system(size: 30, weight: .light))
                         .foregroundStyle(.tertiary)
-                    Text("No session summaries yet")
+                    Text("No chat summaries yet")
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(.secondary)
-                    Text("Conversations with 4+ messages are automatically summarized when you click New Chat, switch projects, or quit ThinkCode Studio.")
+                    Text("Every AI response appends a compact inline 1. 2. 3... Chat Summary automatically with zero extra LLM calls.")
                         .font(.system(size: 11.5))
                         .foregroundStyle(.tertiary)
                         .multilineTextAlignment(.center)
@@ -258,13 +258,30 @@ struct MemorySettingsView: View {
                     .controlSize(.small)
                 }
             } else {
-                HStack(spacing: 8) {
-                    Text(entry.timestamp)
-                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                    Text(entry.topic)
+                HStack(spacing: 7) {
+                    Text(entry.displayTitle)
                         .font(.system(size: 12.5, weight: .semibold))
                         .lineLimit(1)
+
+                    if let shortID = entry.shortChatID {
+                        Text("#\(shortID)")
+                            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(Capsule().fill(Color.primary.opacity(0.07)))
+                            .help("Chat ID: \(entry.chatID ?? shortID)")
+                    }
+
+                    if entry.chatTitle != nil && !entry.topic.isEmpty {
+                        Text(entry.topic)
+                            .font(.system(size: 9.5, weight: .medium))
+                            .foregroundStyle(Color.accentColor)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(Capsule().fill(Color.accentColor.opacity(0.11)))
+                            .lineLimit(1)
+                    }
 
                     if let badge = activeBadge {
                         Text(badge)
@@ -276,6 +293,10 @@ struct MemorySettingsView: View {
                     }
 
                     Spacer()
+
+                    Text(entry.timestamp)
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(.tertiary)
 
                     Button {
                         editTopic = entry.topic
@@ -327,7 +348,7 @@ struct MemorySettingsView: View {
                     .font(.system(size: 11.5))
                     .foregroundStyle(statusIsError ? Color.orange : .secondary)
             } else {
-                Text("Keeps latest 10 summaries active; older entries archive to session_summaries_archive.md.")
+                Text("Keeps latest 10 summaries active; older entries archive to chat_summaries_archive.md.")
                     .font(.system(size: 11))
                     .foregroundStyle(.tertiary)
             }

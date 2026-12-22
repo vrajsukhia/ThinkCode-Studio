@@ -1,6 +1,144 @@
 import AppKit
 import SwiftUI
 
+/// `NSTextView` subclass that strips `NSTextAttachment` placeholder characters (`\u{FFFC}`)
+/// when copying so drag-selecting across messages never copies non-text UI footers.
+private final class TranscriptTextView: NSTextView {
+    override func copy(_ sender: Any?) {
+        let range = selectedRange()
+        guard range.length > 0, let storage = textStorage else {
+            super.copy(sender)
+            return
+        }
+        let raw = (storage.string as NSString).substring(with: range)
+        let cleaned = raw.replacingOccurrences(of: "\u{FFFC}", with: "")
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(cleaned, forType: .string)
+    }
+
+    override func writeSelection(to pboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
+        let range = selectedRange()
+        guard range.length > 0, let storage = textStorage else {
+            return super.writeSelection(to: pboard, types: types)
+        }
+        let raw = (storage.string as NSString).substring(with: range)
+        let cleaned = raw.replacingOccurrences(of: "\u{FFFC}", with: "")
+        pboard.clearContents()
+        return pboard.setString(cleaned, forType: .string)
+    }
+}
+
+/// Non-copyable AppKit attachment cell rendering `[Copy response]  [⚡ 14.2s · 3.1k in · 640 out (3.7k tok)]`.
+private final class TurnFooterAttachmentCell: NSTextAttachmentCell {
+    let responseText: String
+    let statsText: String?
+    let isDark: Bool
+    let onCopy: () -> Void
+    private var lastCopyButtonRect: NSRect = .zero
+
+    private let buttonFont = NSFont.systemFont(ofSize: 10.5, weight: .medium)
+    private let statsFont = NSFont.monospacedSystemFont(ofSize: 10.0, weight: .medium)
+
+    init(responseText: String, statsText: String?, isDark: Bool, onCopy: @escaping () -> Void) {
+        self.responseText = responseText
+        self.statsText = statsText
+        self.isDark = isDark
+        self.onCopy = onCopy
+        super.init(textCell: "")
+    }
+
+    required init(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func cellSize() -> NSSize {
+        let copyAttrs: [NSAttributedString.Key: Any] = [.font: buttonFont]
+        let copySize = ("Copy response" as NSString).size(withAttributes: copyAttrs)
+        let copyPillWidth = copySize.width + 16
+        var totalWidth = copyPillWidth
+        if let stats = statsText, !stats.isEmpty {
+            let statsAttrs: [NSAttributedString.Key: Any] = [.font: statsFont]
+            let statsSize = (stats as NSString).size(withAttributes: statsAttrs)
+            totalWidth += 8 + statsSize.width + 14
+        }
+        return NSSize(width: ceil(totalWidth), height: 22)
+    }
+
+    override func draw(withFrame cellFrame: NSRect, in controlView: NSView?) {
+        let copyAttrs: [NSAttributedString.Key: Any] = [
+            .font: buttonFont,
+            .foregroundColor: isDark ? NSColor.secondaryLabelColor : NSColor.labelColor.withAlphaComponent(0.75)
+        ]
+        let copyLabel = "Copy response" as NSString
+        let copySize = copyLabel.size(withAttributes: copyAttrs)
+        let copyRect = NSRect(
+            x: cellFrame.origin.x,
+            y: cellFrame.origin.y + 1,
+            width: copySize.width + 16,
+            height: 20
+        )
+        lastCopyButtonRect = copyRect
+
+        let pillPath = NSBezierPath(roundedRect: copyRect, xRadius: 5, yRadius: 5)
+        (isDark ? NSColor.white.withAlphaComponent(0.08) : NSColor.black.withAlphaComponent(0.05)).setFill()
+        pillPath.fill()
+        (isDark ? NSColor.white.withAlphaComponent(0.14) : NSColor.black.withAlphaComponent(0.10)).setStroke()
+        pillPath.lineWidth = 0.75
+        pillPath.stroke()
+
+        copyLabel.draw(
+            at: NSPoint(x: copyRect.origin.x + 8, y: copyRect.origin.y + (copyRect.height - copySize.height) / 2),
+            withAttributes: copyAttrs
+        )
+
+        if let stats = statsText, !stats.isEmpty {
+            let statsAttrs: [NSAttributedString.Key: Any] = [
+                .font: statsFont,
+                .foregroundColor: isDark ? NSColor.white.withAlphaComponent(0.92) : NSColor.labelColor.withAlphaComponent(0.85)
+            ]
+            let statsNS = stats as NSString
+            let statsSize = statsNS.size(withAttributes: statsAttrs)
+            let statsRect = NSRect(
+                x: copyRect.maxX + 8,
+                y: cellFrame.origin.y + 1,
+                width: statsSize.width + 14,
+                height: 20
+            )
+            let statsPath = NSBezierPath(roundedRect: statsRect, xRadius: 5, yRadius: 5)
+            (isDark ? NSColor.white.withAlphaComponent(0.04) : NSColor.black.withAlphaComponent(0.03)).setFill()
+            statsPath.fill()
+            statsNS.draw(
+                at: NSPoint(x: statsRect.origin.x + 7, y: statsRect.origin.y + (statsRect.height - statsSize.height) / 2),
+                withAttributes: statsAttrs
+            )
+        }
+    }
+
+    override func wantsToTrackMouse() -> Bool { true }
+
+    override func wantsToTrackMouse(for theEvent: NSEvent, in cellFrame: NSRect, of controlView: NSView?, atCharacterIndex charIndex: Int) -> Bool {
+        guard let controlView else { return false }
+        let point = controlView.convert(theEvent.locationInWindow, from: nil)
+        let copyAttrs: [NSAttributedString.Key: Any] = [.font: buttonFont]
+        let copyWidth = ("Copy response" as NSString).size(withAttributes: copyAttrs).width + 16
+        let hitRect = NSRect(x: cellFrame.origin.x, y: cellFrame.origin.y, width: copyWidth, height: cellFrame.height)
+        return hitRect.contains(point)
+    }
+
+    override func trackMouse(with theEvent: NSEvent, in cellFrame: NSRect, of controlView: NSView?, untilMouseUp flag: Bool) -> Bool {
+        guard let controlView else { return false }
+        let point = controlView.convert(theEvent.locationInWindow, from: nil)
+        if lastCopyButtonRect.contains(point) || point.x <= cellFrame.origin.x + cellFrame.width {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(responseText, forType: .string)
+            onCopy()
+            return true
+        }
+        return false
+    }
+}
+
 /// Renders the entire conversation transcript as ONE continuous, read-only, selectable
 /// AppKit `NSTextView` so users can click, drag, and auto-scroll across ANY number of
 /// messages, headings, lists, thinking blocks, tool pills, and code blocks and press ⌘C.
@@ -8,6 +146,8 @@ struct ChatTranscriptRepresentable: NSViewRepresentable {
     let messages: [ChatMessage]
     let isDark: Bool
     let isGenerating: Bool
+    var scrollToBottomTrigger: Int = 0
+    var onScrolledAwayFromBottom: ((Bool) -> Void)? = nil
     let onToggleThinking: (UUID) -> Void
     let onToggleTool: (UUID, UUID) -> Void
     let onCopyText: (String, String) -> Void
@@ -24,7 +164,7 @@ struct ChatTranscriptRepresentable: NSViewRepresentable {
         scrollView.drawsBackground = true
         scrollView.borderType = .noBorder
 
-        let textView = NSTextView(frame: .zero)
+        let textView = TranscriptTextView(frame: .zero)
         textView.delegate = context.coordinator
         textView.isEditable = false
         textView.isSelectable = true
@@ -46,6 +186,25 @@ struct ChatTranscriptRepresentable: NSViewRepresentable {
         ]
 
         scrollView.documentView = textView
+        scrollView.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(
+            context.coordinator,
+            selector: #selector(Coordinator.userDidLiveScroll(_:)),
+            name: NSScrollView.willStartLiveScrollNotification,
+            object: scrollView
+        )
+        NotificationCenter.default.addObserver(
+            context.coordinator,
+            selector: #selector(Coordinator.userDidLiveScroll(_:)),
+            name: NSScrollView.didLiveScrollNotification,
+            object: scrollView
+        )
+        NotificationCenter.default.addObserver(
+            context.coordinator,
+            selector: #selector(Coordinator.clipViewBoundsDidChange(_:)),
+            name: NSView.boundsDidChangeNotification,
+            object: scrollView.contentView
+        )
         context.coordinator.textView = textView
         context.coordinator.scrollView = scrollView
         updateTranscript(in: scrollView, coordinator: context.coordinator, initial: true)
@@ -54,7 +213,25 @@ struct ChatTranscriptRepresentable: NSViewRepresentable {
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         context.coordinator.parent = self
+        if context.coordinator.lastScrollTrigger != scrollToBottomTrigger {
+            context.coordinator.lastScrollTrigger = scrollToBottomTrigger
+            context.coordinator.isPinnedToBottom = true
+            if let textView = context.coordinator.textView {
+                scrollToExactBottom(textView: textView, scrollView: scrollView)
+                context.coordinator.reportScrollPosition()
+            }
+        }
         updateTranscript(in: scrollView, coordinator: context.coordinator, initial: false)
+    }
+
+    private func scrollToExactBottom(textView: NSTextView, scrollView: NSScrollView) {
+        if let lm = textView.layoutManager, let tc = textView.textContainer {
+            lm.ensureLayout(for: tc)
+        }
+        let clipView = scrollView.contentView
+        let targetY = max(0, textView.bounds.height - clipView.bounds.height)
+        clipView.scroll(to: NSPoint(x: 0, y: targetY))
+        scrollView.reflectScrolledClipView(clipView)
     }
 
     private func updateTranscript(in scrollView: NSScrollView, coordinator: Coordinator, initial: Bool) {
@@ -74,23 +251,39 @@ struct ChatTranscriptRepresentable: NSViewRepresentable {
         }
         coordinator.lastSignature = signature
 
-        // Track whether user is near bottom and NOT actively selecting text
         let clipView = scrollView.contentView
-        let docHeight = textView.bounds.height
-        let visibleBottom = clipView.bounds.origin.y + clipView.bounds.height
-        let wasNearBottom = initial || (docHeight - visibleBottom < 90)
+        let savedOrigin = clipView.bounds.origin
         let prevSelection = textView.selectedRange()
-        let prevOrigin = clipView.bounds.origin
+        let justToggledDisclosure = coordinator.didJustToggleDisclosure
+        coordinator.didJustToggleDisclosure = false
+
+        // When a new message is appended, immediately re-pin to bottom so streaming follows live
+        if initial || (!justToggledDisclosure && messages.count > coordinator.lastMessageCount) {
+            coordinator.isPinnedToBottom = true
+        }
 
         let (attributed, copyPayloads) = TranscriptAttributedBuilder.build(
             messages: messages,
-            isDark: isDark
+            isDark: isDark,
+            onCopyFooter: { [weak coordinator] text in
+                coordinator?.parent.onCopyText("Copied response", text)
+            }
         )
         coordinator.copyPayloads = copyPayloads
 
+        // Disable implicit Core Animation actions during textStorage replacement to eliminate flicker
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+
+        coordinator.isProgrammaticUpdate = true
         storage.beginEditing()
         storage.setAttributedString(attributed)
         storage.endEditing()
+
+        // Force layout so textView.bounds.height reflects true final height immediately
+        if let lm = textView.layoutManager, let tc = textView.textContainer {
+            lm.ensureLayout(for: tc)
+        }
 
         // Preserve user selection safely across streaming updates
         let newLength = storage.length
@@ -101,18 +294,17 @@ struct ChatTranscriptRepresentable: NSViewRepresentable {
             textView.setSelectedRange(NSRange(location: safeLoc, length: 0))
         }
 
-        // Only auto-scroll if near the bottom and user isn't drag-selecting
-        if (wasNearBottom && prevSelection.length == 0 && (isGenerating || initial)) || messages.count > coordinator.lastMessageCount {
-            if prevSelection.length == 0 {
-                DispatchQueue.main.async {
-                    textView.scrollToEndOfDocument(nil)
-                }
-            }
+        if coordinator.isPinnedToBottom && !justToggledDisclosure && prevSelection.length == 0 {
+            scrollToExactBottom(textView: textView, scrollView: scrollView)
         } else {
-            clipView.scroll(to: prevOrigin)
+            clipView.scroll(to: savedOrigin)
             scrollView.reflectScrolledClipView(clipView)
         }
+        coordinator.isProgrammaticUpdate = false
+
+        CATransaction.commit()
         coordinator.lastMessageCount = messages.count
+        coordinator.reportScrollPosition()
     }
 
     private func transcriptSignature(messages: [ChatMessage], isDark: Bool) -> Int {
@@ -127,6 +319,9 @@ struct ChatTranscriptRepresentable: NSViewRepresentable {
             hasher.combine(m.isCurrentlyThinking)
             hasher.combine(m.isStreaming)
             hasher.combine(m.thinkingDuration.map { Int($0 * 5) } ?? -1)
+            hasher.combine(m.responseDurationSeconds.map { Int($0 * 10) } ?? -1)
+            hasher.combine(m.inputTokens ?? -1)
+            hasher.combine(m.outputTokens ?? -1)
             hasher.combine(m.errorMessage ?? "")
             hasher.combine(m.toolActivities.count)
             for t in m.toolActivities {
@@ -152,10 +347,41 @@ struct ChatTranscriptRepresentable: NSViewRepresentable {
         weak var scrollView: NSScrollView?
         var lastSignature: Int = 0
         var lastMessageCount: Int = 0
+        var lastScrollTrigger: Int = 0
+        var isPinnedToBottom: Bool = true
+        var isProgrammaticUpdate: Bool = false
+        var didJustToggleDisclosure: Bool = false
+        private var lastReportedScrolledUp: Bool = false
         var copyPayloads: [String: (label: String, text: String)] = [:]
 
         init(_ parent: ChatTranscriptRepresentable) {
             self.parent = parent
+        }
+
+        deinit {
+            NotificationCenter.default.removeObserver(self)
+        }
+
+        @objc func userDidLiveScroll(_ notification: Notification) {
+            guard !isProgrammaticUpdate, let scrollView, let textView else { return }
+            isPinnedToBottom = scrollView.contentView.bounds.maxY >= textView.bounds.maxY - 80
+            reportScrollPosition()
+        }
+
+        @objc func clipViewBoundsDidChange(_ notification: Notification) {
+            guard !isProgrammaticUpdate, let scrollView, let textView else { return }
+            isPinnedToBottom = scrollView.contentView.bounds.maxY >= textView.bounds.maxY - 80
+            reportScrollPosition()
+        }
+
+        func reportScrollPosition() {
+            let scrolledUp = !isPinnedToBottom
+            if scrolledUp != lastReportedScrolledUp {
+                lastReportedScrolledUp = scrolledUp
+                DispatchQueue.main.async { [weak self] in
+                    self?.parent.onScrolledAwayFromBottom?(scrolledUp)
+                }
+            }
         }
 
         func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
@@ -182,6 +408,7 @@ struct ChatTranscriptRepresentable: NSViewRepresentable {
             switch action {
             case "toggle-think":
                 if let raw = parts.first, let id = UUID(uuidString: raw) {
+                    didJustToggleDisclosure = true
                     parent.onToggleThinking(id)
                     return true
                 }
@@ -189,6 +416,7 @@ struct ChatTranscriptRepresentable: NSViewRepresentable {
                 if parts.count >= 2,
                    let msgID = UUID(uuidString: parts[0]),
                    let actID = UUID(uuidString: parts[1]) {
+                    didJustToggleDisclosure = true
                     parent.onToggleTool(msgID, actID)
                     return true
                 }
@@ -210,7 +438,8 @@ struct ChatTranscriptRepresentable: NSViewRepresentable {
 private enum TranscriptAttributedBuilder {
     static func build(
         messages: [ChatMessage],
-        isDark: Bool
+        isDark: Bool,
+        onCopyFooter: @escaping (String) -> Void
     ) -> (NSAttributedString, [String: (label: String, text: String)]) {
         let out = NSMutableAttributedString()
         var copyPayloads: [String: (label: String, text: String)] = [:]
@@ -407,18 +636,20 @@ private enum TranscriptAttributedBuilder {
                 )
             }
 
-            // Bottom Copy link for every completed assistant turn
+            // Non-copyable attachment footer: [Copy response] + [⚡ 14.2s · 3.1k in · 640 out (3.7k tok)]
             if !body.isEmpty && !msg.isStreaming {
-                let key = "msg-\(nextCopyIndex)"
-                nextCopyIndex += 1
-                copyPayloads[key] = (label: "Copied response", text: body)
-                append(
-                    "Copy response\n",
-                    font: .systemFont(ofSize: 10.5, weight: .medium),
-                    color: tertiaryColor,
-                    style: paraStyle(spacingBefore: 4, spacingAfter: 6),
-                    link: "thinkcode://copy/\(key)"
+                let attachment = NSTextAttachment()
+                let cell = TurnFooterAttachmentCell(
+                    responseText: body,
+                    statsText: msg.formattedStatsBadge,
+                    isDark: isDark,
+                    onCopy: { onCopyFooter(body) }
                 )
+                attachment.attachmentCell = cell
+                let footerAttr = NSMutableAttributedString(attachment: attachment)
+                footerAttr.addAttribute(.paragraphStyle, value: paraStyle(spacingBefore: 6, spacingAfter: 6), range: NSRange(location: 0, length: footerAttr.length))
+                out.append(footerAttr)
+                out.append(NSAttributedString(string: "\n"))
             }
 
             // Subtle horizontal rule separator

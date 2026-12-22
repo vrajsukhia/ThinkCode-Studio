@@ -22,7 +22,8 @@ final class WorkspaceViewModel: ObservableObject {
     @Published var sessionSummaries: [SessionSummaryEntry] = []
     @Published var archivedSummaryCount: Int = 0
     @Published var isSummarizingSession: Bool = false
-    @Published var liveSessionSummary: String = ""
+    @Published var currentChatSummary: String = ""
+    @Published var currentSessionSummaries: [String] = []
 
     // MARK: - Context & RAM Telemetry
     @Published var estimatedContextTokens: Int = 0
@@ -123,8 +124,6 @@ final class WorkspaceViewModel: ObservableObject {
     private var runningCommands: [UUID: RunningCommandHandle] = [:]
     private var statusDismissTask: Task<Void, Never>?
     private var lastSummarizedFingerprint: String?
-    private var lastLiveSummarizedCount: Int = 0
-    private var isUpdatingLiveSummary: Bool = false
 
     private let providersKey = "ThinkCodeStudio.providers.v1"
     private let selectedProviderKey = "ThinkCodeStudio.selectedProviderID.v1"
@@ -212,35 +211,58 @@ final class WorkspaceViewModel: ObservableObject {
 
     private func sampleModelRAMUsage() {
         Task.detached(priority: .utility) { [weak self] in
+            // 1. Sample `mlx_lm.server` RSS bytes via `ps -axo rss,command`
+            var usedBytes: Double = 0
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/bin/ps")
             process.arguments = ["-axo", "rss,command"]
             let pipe = Pipe()
             process.standardOutput = pipe
             process.standardError = Pipe()
-            do {
-                try process.run()
+            if (try? process.run()) != nil {
                 let data = pipe.fileHandleForReading.readDataToEndOfFile()
                 process.waitUntilExit()
-                guard let output = String(data: data, encoding: .utf8) else { return }
-                var totalRSSKB: Double = 0
-                for line in output.split(separator: "\n") {
-                    if line.contains("mlx_lm.server") {
-                        let trimmed = line.trimmingCharacters(in: .whitespaces)
-                        if let firstToken = trimmed.split(whereSeparator: { $0.isWhitespace }).first,
-                           let kb = Double(firstToken) {
-                            totalRSSKB += kb
+                if let output = String(data: data, encoding: .utf8) {
+                    var totalRSSKB: Double = 0
+                    for line in output.split(separator: "\n") {
+                        if line.contains("mlx_lm.server") {
+                            let trimmed = line.trimmingCharacters(in: .whitespaces)
+                            if let firstToken = trimmed.split(whereSeparator: { $0.isWhitespace }).first,
+                               let kb = Double(firstToken) {
+                                totalRSSKB += kb
+                            }
                         }
                     }
+                    usedBytes = totalRSSKB * 1024.0
                 }
-                let formatted = totalRSSKB > 0 ? String(format: "%.1f GB", totalRSSKB / 1_048_576.0) : "—"
-                await MainActor.run { [weak self] in
-                    self?.modelRAMUsageText = formatted
+            }
+
+            // 2. Sample macOS free + reclaimable memory (free + inactive + purgeable) via host_statistics64
+            var freeReclaimableBytes: Double = 0
+            var vmStats = vm_statistics64_data_t()
+            var count = mach_msg_type_number_t(MemoryLayout<vm_statistics64_data_t>.stride / MemoryLayout<integer_t>.stride)
+            let kerr = withUnsafeMutablePointer(to: &vmStats) { ptr in
+                ptr.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { intPtr in
+                    host_statistics64(mach_host_self(), HOST_VM_INFO64, intPtr, &count)
                 }
-            } catch {
-                await MainActor.run { [weak self] in
-                    self?.modelRAMUsageText = "—"
-                }
+            }
+            if kerr == KERN_SUCCESS {
+                let pageSize = Double(vm_kernel_page_size)
+                let reclaimablePages = Double(vmStats.free_count) + Double(vmStats.inactive_count) + Double(vmStats.purgeable_count)
+                freeReclaimableBytes = reclaimablePages * pageSize
+            }
+
+            let usableBytes = usedBytes + freeReclaimableBytes
+            let gb: Double = 1_073_741_824.0
+            let formatted: String
+            if usableBytes > 0 {
+                formatted = String(format: "%.1f / %.1f GB", usedBytes / gb, usableBytes / gb)
+            } else {
+                formatted = usedBytes > 0 ? String(format: "%.1f GB", usedBytes / gb) : "—"
+            }
+
+            await MainActor.run { [weak self] in
+                self?.modelRAMUsageText = formatted
             }
         }
     }
@@ -252,58 +274,10 @@ final class WorkspaceViewModel: ObservableObject {
         } else {
             let latestPrompt = messages.last(where: { $0.role == .user && !$0.isCommandFeedback })?.content ?? ""
             let expert = LLMClient.ExpertRouter.classify(prompt: latestPrompt, mode: mode)
-            msgs = buildAPIMessages(expertProfile: expert, allowLiveSummaryTrigger: false)
+            msgs = buildAPIMessages(expertProfile: expert)
         }
         let totalChars = msgs.reduce(0) { $0 + ($1["content"]?.count ?? 0) }
         estimatedContextTokens = totalChars / 4
-    }
-
-    func summarizeAndCleanContext() async {
-        guard !isCleaningContext else { return }
-        if isGenerating {
-            stopGeneration()
-        }
-        isCleaningContext = true
-        defer { isCleaningContext = false }
-
-        let items = substantiveConversationMessages()
-        if !items.isEmpty {
-            let provider = selectedProvider
-            let apiKey = KeychainService.loadAPIKey(account: provider.keychainAccount)
-            let topic = projectURL?.lastPathComponent ?? deriveTopic(from: items)
-            let stackTag = projectURL != nil ? detectedStack?.shortTag : nil
-            let existingLive = liveSessionSummary.trimmingCharacters(in: .whitespacesAndNewlines)
-            let messagesForSummary = existingLive.isEmpty ? items : Array(items.suffix(6))
-
-            if let bullets = try? await llmClient.summarizeConversation(
-                provider: provider,
-                apiKey: apiKey,
-                messages: messagesForSummary,
-                projectName: stackTag.flatMap { $0.isEmpty ? nil : "\(topic) (\($0))" } ?? topic,
-                existingSummary: existingLive.isEmpty ? nil : existingLive,
-                maxBullets: 6,
-                timeoutInterval: 25
-            ) {
-                liveSessionSummary = bullets
-                lastSummarizedFingerprint = conversationFingerprint(items)
-                sessionSummaries = memoryService.appendSummary(topic: topic, stackTag: stackTag, bullets: bullets)
-                archivedSummaryCount = memoryService.archivedSummaryCount()
-            }
-        }
-
-        // Purge all raw `[TOOL RESULT]` messages and keep only the latest 2 messages
-        let cleaned = messages.filter { msg in
-            let trimmed = msg.content.trimmingCharacters(in: .whitespacesAndNewlines)
-            return !trimmed.hasPrefix("[TOOL RESULT]") && msg.modelLabel != "ThinkCode Studio"
-        }
-        messages = Array(cleaned.suffix(2))
-        if messages.isEmpty {
-            seedWelcomeMessage()
-        }
-        lastLiveSummarizedCount = 0
-        saveCurrentSessionToDisk()
-        recalculateContextTokens()
-        showBanner("Context cleaned & checkpoint saved (\(formattedContextTokens))", kind: .success, autoDismiss: 2.8)
     }
 
     private func seedWelcomeMessage() {
@@ -363,18 +337,18 @@ final class WorkspaceViewModel: ObservableObject {
             if resetSession {
                 stopGeneration()
                 saveCurrentSessionToDisk()
-                triggerBackgroundSummaryIfNeeded()
                 messages.removeAll()
                 currentSessionTitle = nil
-                liveSessionSummary = ""
-                lastLiveSummarizedCount = 0
+                currentChatSummary = ""
+                currentSessionSummaries = []
                 lastSummarizedFingerprint = nil
                 currentSessionID = UUID()
                 rightPaneMode = .editor
                 seedWelcomeMessage()
                 refreshSavedChatSessions()
+                recalculateContextTokens()
             } else {
-                triggerBackgroundSummaryIfNeeded()
+                saveCurrentSessionToDisk()
             }
         }
         let granted = bookmarkService.beginAccessing(url)
@@ -756,20 +730,40 @@ final class WorkspaceViewModel: ObservableObject {
         runAssistantTurn()
     }
 
+    /// Instant 0ms New Chat (0 LLM calls — inline summaries were already saved per turn).
     func clearChat() {
         stopGeneration()
         saveCurrentSessionToDisk()
-        triggerBackgroundSummaryIfNeeded()
         messages.removeAll()
         currentSessionID = UUID()
         currentSessionTitle = nil
-        liveSessionSummary = ""
-        lastLiveSummarizedCount = 0
+        currentChatSummary = ""
+        currentSessionSummaries = []
         lastSummarizedFingerprint = nil
         rightPaneMode = .editor
         seedWelcomeMessage()
         refreshSavedChatSessions()
         recalculateContextTokens()
+    }
+
+    /// Instant 0ms Clean Context (0 LLM calls — purges raw tool outputs & older turns while keeping Chat Summary).
+    func cleanContextNow() {
+        guard !isCleaningContext else { return }
+        if isGenerating { stopGeneration() }
+        isCleaningContext = true
+        defer { isCleaningContext = false }
+
+        let cleaned = messages.filter { msg in
+            let trimmed = msg.content.trimmingCharacters(in: .whitespacesAndNewlines)
+            return !trimmed.hasPrefix("[TOOL RESULT]") && msg.modelLabel != "ThinkCode Studio"
+        }
+        messages = Array(cleaned.suffix(2))
+        if messages.isEmpty {
+            seedWelcomeMessage()
+        }
+        saveCurrentSessionToDisk()
+        recalculateContextTokens()
+        showBanner("Context cleaned (\(formattedContextTokens)) · Chat Summary kept", kind: .success, autoDismiss: 2.2)
     }
 
     // MARK: - Persistent Chat Session History
@@ -790,7 +784,9 @@ final class WorkspaceViewModel: ObservableObject {
             sessionID: currentSessionID,
             title: title,
             projectURL: projectURL,
-            messages: messages
+            messages: messages,
+            chatSummary: currentChatSummary.isEmpty ? nil : currentChatSummary,
+            sessionSummaries: currentSessionSummaries.isEmpty ? nil : currentSessionSummaries
         )
         refreshSavedChatSessions()
     }
@@ -802,7 +798,6 @@ final class WorkspaceViewModel: ObservableObject {
         }
         stopGeneration()
         saveCurrentSessionToDisk()
-        triggerBackgroundSummaryIfNeeded()
 
         guard let session = chatHistoryService.loadSession(id: id) else {
             showBanner("Could not load saved chat session.", kind: .error)
@@ -821,25 +816,29 @@ final class WorkspaceViewModel: ObservableObject {
 
         currentSessionID = session.id
         currentSessionTitle = session.title
-        liveSessionSummary = ""
-        lastLiveSummarizedCount = 0
+        currentChatSummary = session.chatSummary ?? ""
+        currentSessionSummaries = session.sessionSummaries ?? []
         messages = chatHistoryService.toChatMessages(session.messages)
         rightPaneMode = .editor
         lastSummarizedFingerprint = nil
         showChatHistoryPopover = false
+        recalculateContextTokens()
         showBanner("Opened \"\(session.title)\"", kind: .info, autoDismiss: 2.0)
     }
 
     func deleteChatSession(id: UUID) {
         chatHistoryService.deleteSession(id: id)
+        sessionSummaries = memoryService.deleteChatSummary(chatID: id.uuidString)
+        archivedSummaryCount = memoryService.archivedSummaryCount()
         if id == currentSessionID {
             messages.removeAll()
             currentSessionID = UUID()
             currentSessionTitle = nil
-            liveSessionSummary = ""
-            lastLiveSummarizedCount = 0
+            currentChatSummary = ""
+            currentSessionSummaries = []
             lastSummarizedFingerprint = nil
             seedWelcomeMessage()
+            recalculateContextTokens()
         }
         refreshSavedChatSessions()
         showBanner("Deleted saved conversation", kind: .info, autoDismiss: 1.8)
@@ -879,8 +878,8 @@ final class WorkspaceViewModel: ObservableObject {
         NSWorkspace.shared.activateFileViewerSelecting([memoryService.directoryURL])
     }
 
-    private func substantiveConversationMessages() -> [[String: String]] {
-        messages
+    private func substantiveConversationMessages(from source: [ChatMessage]? = nil) -> [[String: String]] {
+        (source ?? messages)
             .filter { $0.modelLabel != "ThinkCode Studio" && $0.errorMessage == nil && !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             .map { ["role": $0.role.rawValue, "content": $0.content] }
     }
@@ -890,82 +889,111 @@ final class WorkspaceViewModel: ObservableObject {
         return "\(items.count):\(joined.hashValue)"
     }
 
-    var shouldSummarizeCurrentSession: Bool {
-        let items = substantiveConversationMessages()
-        guard items.count >= 4 else { return false }
-        return conversationFingerprint(items) != lastSummarizedFingerprint
+    private var substantiveUserMessageCount: Int {
+        messages.filter {
+            $0.role == .user && !$0.isCommandFeedback && !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }.count
     }
 
-    private func triggerBackgroundSummaryIfNeeded() {
-        let items = substantiveConversationMessages()
-        guard items.count >= 4 else { return }
-        let fingerprint = conversationFingerprint(items)
-        guard fingerprint != lastSummarizedFingerprint else { return }
-        lastSummarizedFingerprint = fingerprint
+    /// On Cmd+Q: skip the LLM completely (0 ms quit) if every user turn already has its inline summary.
+    var shouldSummarizeCurrentSession: Bool {
+        let userCount = substantiveUserMessageCount
+        guard userCount > 0, substantiveConversationMessages().count >= 2 else { return false }
+        return currentSessionSummaries.count < userCount
+    }
 
+    private func resolvedChatTitle() -> String {
+        if let title = currentSessionTitle?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !title.isEmpty,
+           title != "New Chat" {
+            return title
+        }
+        if let firstUser = messages.first(where: { $0.role == .user && !$0.isCommandFeedback })?.content {
+            let generated = ChatHistoryService.generateTitle(from: firstUser)
+            currentSessionTitle = generated
+            return generated
+        }
+        return "New Chat"
+    }
+
+    /// Appends an extracted inline `<!-- TURN_SUMMARY: ... -->` entry sequentially (`1. 2. 3...`),
+    /// upserts into one card keyed by `chatID` in `session_summaries.md`, saves `<sessionID>.json`,
+    /// and triggers lightweight overflow compression only when total text exceeds 1,200 chars (~300 tok).
+    private func recordInlineTurnSummary(_ rawSummary: String) {
+        let trimmed = rawSummary.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+
+        let numbered = "\(currentSessionSummaries.count + 1). \(trimmed)"
+        currentSessionSummaries.append(numbered)
+        lastSummarizedFingerprint = conversationFingerprint(substantiveConversationMessages())
+
+        let topic = projectURL?.lastPathComponent ?? deriveTopic(from: substantiveConversationMessages())
+        let stackTag = projectURL != nil ? detectedStack?.shortTag : nil
+        sessionSummaries = memoryService.upsertChatSummary(
+            chatID: currentSessionID.uuidString,
+            chatTitle: resolvedChatTitle(),
+            projectName: topic,
+            stackTag: stackTag,
+            bullets: currentSessionSummaries
+        )
+        archivedSummaryCount = memoryService.archivedSummaryCount()
+        saveCurrentSessionToDisk()
+
+        // Overflow meta-compression ONLY when sequential steps exceed 4,000 characters (~1,000 tokens)
+        if currentSessionSummaries.count >= 2 && currentSessionSummaries.joined(separator: "\n").count > 4000 {
+            compressOverflowSummariesInBackground()
+        }
+    }
+
+    private func compressOverflowSummariesInBackground() {
+        let older = Array(currentSessionSummaries.dropLast())
+        guard let latest = currentSessionSummaries.last, !older.isEmpty else { return }
+
+        let expectedSessionID = currentSessionID
         let provider = selectedProvider
         let apiKey = KeychainService.loadAPIKey(account: provider.keychainAccount)
-        let topic = projectURL?.lastPathComponent ?? deriveTopic(from: items)
+        let topic = projectURL?.lastPathComponent ?? "Chat"
         let stackTag = projectURL != nil ? detectedStack?.shortTag : nil
-        let existingLive = liveSessionSummary.trimmingCharacters(in: .whitespacesAndNewlines)
-        let messagesForSummary = existingLive.isEmpty ? items : Array(items.suffix(6))
+        let title = resolvedChatTitle()
+        let existingChat = currentChatSummary.trimmingCharacters(in: .whitespacesAndNewlines)
+        let olderMsgs = older.map { ["role": "assistant", "content": $0] }
         let client = self.llmClient
 
         Task.detached(priority: .utility) { [weak self] in
-            do {
-                let bullets = try await client.summarizeConversation(
-                    provider: provider,
-                    apiKey: apiKey,
-                    messages: messagesForSummary,
-                    projectName: stackTag.flatMap { $0.isEmpty ? nil : "\(topic) (\($0))" } ?? topic,
-                    existingSummary: existingLive.isEmpty ? nil : existingLive,
-                    maxBullets: 6,
-                    timeoutInterval: 20
+            guard let compressed = try? await client.summarizeConversation(
+                provider: provider,
+                apiKey: apiKey,
+                messages: olderMsgs,
+                projectName: topic,
+                existingSummary: existingChat.isEmpty ? nil : existingChat,
+                maxBullets: 4,
+                timeoutInterval: 20
+            ) else { return }
+            let clipped = compressed.count > 800 ? String(compressed.prefix(800)) + "…" : compressed
+
+            await MainActor.run { [weak self] in
+                guard let self, self.currentSessionID == expectedSessionID else { return }
+                self.currentChatSummary = clipped
+                self.currentSessionSummaries = [latest]
+                self.sessionSummaries = self.memoryService.upsertChatSummary(
+                    chatID: expectedSessionID.uuidString,
+                    chatTitle: title,
+                    projectName: topic,
+                    stackTag: stackTag,
+                    bullets: [clipped, latest]
                 )
-                await MainActor.run { [weak self] in
-                    guard let self else { return }
-                    self.sessionSummaries = self.memoryService.appendSummary(topic: topic, stackTag: stackTag, bullets: bullets)
-                    self.archivedSummaryCount = self.memoryService.archivedSummaryCount()
-                }
-            } catch {
-                // Silent on automatic background summary if offline
+                self.archivedSummaryCount = self.memoryService.archivedSummaryCount()
+                self.saveCurrentSessionToDisk()
             }
         }
     }
 
-    func summarizeBeforeQuit() async {
+    /// Manual summarize ("Summarize Current Chat Now" in MemorySettingsView) & Cmd+Q fallback only.
+    @discardableResult
+    func syncSessionSummary(timeoutInterval: TimeInterval = 20) async -> (success: Bool, message: String) {
         let items = substantiveConversationMessages()
-        guard items.count >= 4 else { return }
-        let fingerprint = conversationFingerprint(items)
-        guard fingerprint != lastSummarizedFingerprint else { return }
-        lastSummarizedFingerprint = fingerprint
-
-        let provider = selectedProvider
-        let apiKey = KeychainService.loadAPIKey(account: provider.keychainAccount)
-        let topic = projectURL?.lastPathComponent ?? deriveTopic(from: items)
-        let stackTag = projectURL != nil ? detectedStack?.shortTag : nil
-        let existingLive = liveSessionSummary.trimmingCharacters(in: .whitespacesAndNewlines)
-        let messagesForSummary = existingLive.isEmpty ? items : Array(items.suffix(6))
-
-        // Bound quit wait time strictly to 3.5 seconds so quitting never hangs
-        if let bullets = try? await llmClient.summarizeConversation(
-            provider: provider,
-            apiKey: apiKey,
-            messages: messagesForSummary,
-            projectName: stackTag.flatMap { $0.isEmpty ? nil : "\(topic) (\($0))" } ?? topic,
-            existingSummary: existingLive.isEmpty ? nil : existingLive,
-            maxBullets: 6,
-            timeoutInterval: 3.5
-        ) {
-            sessionSummaries = memoryService.appendSummary(topic: topic, stackTag: stackTag, bullets: bullets)
-            archivedSummaryCount = memoryService.archivedSummaryCount()
-        }
-    }
-
-    func summarizeCurrentChatNow() async -> (success: Bool, message: String) {
-        let items = substantiveConversationMessages()
-        guard !items.isEmpty else {
-            return (false, "No conversation messages to summarize yet.")
+        guard items.count >= 2 else {
+            return (false, "Need at least 2 messages (1 user + 1 assistant) to summarize.")
         }
 
         isSummarizingSession = true
@@ -975,23 +1003,34 @@ final class WorkspaceViewModel: ObservableObject {
         let apiKey = KeychainService.loadAPIKey(account: provider.keychainAccount)
         let topic = projectURL?.lastPathComponent ?? deriveTopic(from: items)
         let stackTag = projectURL != nil ? detectedStack?.shortTag : nil
-        let existingLive = liveSessionSummary.trimmingCharacters(in: .whitespacesAndNewlines)
-        let messagesForSummary = existingLive.isEmpty ? items : Array(items.suffix(6))
+        let label = stackTag.flatMap { $0.isEmpty ? nil : "\(topic) (\($0))" } ?? topic
 
         do {
             let bullets = try await llmClient.summarizeConversation(
                 provider: provider,
                 apiKey: apiKey,
-                messages: messagesForSummary,
-                projectName: stackTag.flatMap { $0.isEmpty ? nil : "\(topic) (\($0))" } ?? topic,
-                existingSummary: existingLive.isEmpty ? nil : existingLive,
-                maxBullets: 6,
-                timeoutInterval: 30
+                messages: items,
+                projectName: label,
+                existingSummary: nil,
+                maxBullets: 4,
+                timeoutInterval: timeoutInterval
             )
+            let compact = bullets
+                .replacingOccurrences(of: "\n", with: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let numbered = "\(currentSessionSummaries.count + 1). \(compact)"
+            currentSessionSummaries.append(numbered)
             lastSummarizedFingerprint = conversationFingerprint(items)
-            sessionSummaries = memoryService.appendSummary(topic: topic, stackTag: stackTag, bullets: bullets)
+            sessionSummaries = memoryService.upsertChatSummary(
+                chatID: currentSessionID.uuidString,
+                chatTitle: resolvedChatTitle(),
+                projectName: topic,
+                stackTag: stackTag,
+                bullets: currentSessionSummaries
+            )
             archivedSummaryCount = memoryService.archivedSummaryCount()
-            return (true, "Saved summary to session_summaries.md")
+            saveCurrentSessionToDisk()
+            return (true, "Saved summary to Chat Summary & chat_summaries.md")
         } catch {
             return (false, "Summarization failed: \(error.localizedDescription)")
         }
@@ -1024,59 +1063,14 @@ final class WorkspaceViewModel: ObservableObject {
         isGenerating = false
     }
 
-    private func updateLiveSessionSummaryIfNeeded(allRelevant: [ChatMessage]) {
-        let windowSize = 6
-        let overflowCount = allRelevant.count - windowSize
-        guard overflowCount > lastLiveSummarizedCount, !isUpdatingLiveSummary else { return }
-
-        let newlyTrimmed = Array(allRelevant[lastLiveSummarizedCount ..< overflowCount])
-            .map { ["role": $0.role.rawValue, "content": $0.content] }
-        guard !newlyTrimmed.isEmpty else { return }
-
-        isUpdatingLiveSummary = true
-        let targetCount = overflowCount
-        let expectedSessionID = currentSessionID
-        let provider = selectedProvider
-        let apiKey = KeychainService.loadAPIKey(account: provider.keychainAccount)
-        let topic = projectURL?.lastPathComponent
-        let existing = liveSessionSummary.trimmingCharacters(in: .whitespacesAndNewlines)
-        let client = self.llmClient
-
-        Task.detached(priority: .utility) { [weak self] in
-            defer {
-                Task { @MainActor [weak self] in
-                    self?.isUpdatingLiveSummary = false
-                }
-            }
-            do {
-                let merged = try await client.summarizeConversation(
-                    provider: provider,
-                    apiKey: apiKey,
-                    messages: newlyTrimmed,
-                    projectName: topic,
-                    existingSummary: existing.isEmpty ? nil : existing,
-                    maxBullets: 6,
-                    timeoutInterval: 20
-                )
-                await MainActor.run { [weak self] in
-                    guard let self, self.currentSessionID == expectedSessionID else { return }
-                    self.liveSessionSummary = merged
-                    self.lastLiveSummarizedCount = max(self.lastLiveSummarizedCount, targetCount)
-                }
-            } catch {
-                // Silent if offline or busy
-            }
-        }
-    }
-
     private func buildAPIMessages(
-        expertProfile: LLMClient.ExpertProfile,
-        allowLiveSummaryTrigger: Bool = true
+        expertProfile: LLMClient.ExpertProfile
     ) -> [[String: String]] {
         let projectSummary = projectURL.map { FileSystemService.projectSummary(rootURL: $0, maxEntries: 90) }
         let rules = memoryService.loadUserRules()
         let recentMemory = memoryService.latestSummariesForPrompt(
             currentProjectName: projectURL?.lastPathComponent,
+            excludingChatID: currentSessionID.uuidString,
             projectLimit: 5,
             globalLimit: 2
         )
@@ -1087,7 +1081,8 @@ final class WorkspaceViewModel: ObservableObject {
             projectStructure: projectSummary,
             userRules: rules,
             recentSessionMemory: recentMemory,
-            currentSessionSummary: liveSessionSummary,
+            chatSummary: currentChatSummary,
+            sequentialSessionSummaries: currentSessionSummaries,
             workspaceStack: stackSummary,
             expertProfile: expertProfile
         )
@@ -1103,11 +1098,6 @@ final class WorkspaceViewModel: ObservableObject {
             let trimmed = msg.content.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.hasPrefix("[TOOL RESULT]") { return false }
             return true
-        }
-
-        // Roll any messages older than the last 6 verbatim turns into the compressed live summary.
-        if allowLiveSummaryTrigger && relevant.count > 6 {
-            updateLiveSessionSummaryIfNeeded(allRelevant: relevant)
         }
 
         for msg in relevant.suffix(6) {
@@ -1178,15 +1168,20 @@ final class WorkspaceViewModel: ObservableObject {
         var turnMessages = buildAPIMessages(expertProfile: activeExpert)
         recalculateContextTokens(from: turnMessages)
         startThinkingTimer(for: messageID)
+        let turnStartTime = Date()
 
         streamTask = Task { [weak self] in
             guard let self else { return }
             var toolStepsUsed = 0
+            var totalInputTokens = 0
+            var totalOutputTokens = 0
             var executedToolKeys: Set<String> = []
             var didExecuteAnyReadOnlyTool = false
             var sentEmptyAnswerNudge = false
             var stallNudgesSent = 0
             var didAutoDispatch = false
+            var autoContinueCount = 0
+            var committedProse = ""
             var committedThinking = ""
             var finalPendingActions: [ProposedAction] = []
             var autoReadURLs: [URL] = []
@@ -1250,8 +1245,8 @@ final class WorkspaceViewModel: ObservableObject {
                                     self.finishThinkingPhase(at: idx)
                                 }
                                 currentStepText += split.content
-                                // Hide live ` ```tool ... ``` ` and legacy `TOOL_CALL: {...}` blocks while streaming
-                                let displayDraft = currentStepText
+                                // Hide live ` ```tool ... ``` `, `TOOL_CALL: {...}`, and `<!-- TURN_SUMMARY: ... -->` while streaming
+                                let displayDraft = LLMClient.extractTurnSummary(from: currentStepText).cleanText
                                     .replacingOccurrences(
                                         of: #"```tool[ \t]*\r?\n[\s\S]*?(?:```|$)"#,
                                         with: "",
@@ -1263,7 +1258,7 @@ final class WorkspaceViewModel: ObservableObject {
                                         options: [.regularExpression, .caseInsensitive]
                                     )
                                     .trimmingCharacters(in: .whitespacesAndNewlines)
-                                self.messages[idx].content = displayDraft
+                                self.messages[idx].content = committedProse.isEmpty ? displayDraft : committedProse + displayDraft
 
                                 // Stop stream right after a complete read-only tool call finishes
                                 // Check `currentStepText` (NOT `stepRawBuffer`) so thinking blocks never trigger early stop!
@@ -1279,6 +1274,8 @@ final class WorkspaceViewModel: ObservableObject {
                     }
 
                     // Flush remaining splitter buffer
+                    totalInputTokens += streamResult.promptTokens
+                    totalOutputTokens += streamResult.completionTokens
                     let flushed = splitter.flush()
                     if !flushed.toolCalls.isEmpty {
                         stepToolCalls.append(contentsOf: flushed.toolCalls)
@@ -1306,7 +1303,9 @@ final class WorkspaceViewModel: ObservableObject {
                         streamedToolCalls: stepToolCalls
                     )
 
-                    let cleanStepText = extracted.cleanText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let summarySplit = LLMClient.extractTurnSummary(from: extracted.cleanText)
+                    let cleanStepText = summarySplit.cleanText
+                    let extractedInlineSummary = summarySplit.summary
                     var resolvedToolCalls = extracted.toolCalls
                     var resolvedActions = extracted.actions
 
@@ -1324,7 +1323,7 @@ final class WorkspaceViewModel: ObservableObject {
                     }
 
                     if let idx = self.messages.firstIndex(where: { $0.id == messageID }) {
-                        self.messages[idx].content = cleanStepText
+                        self.messages[idx].content = committedProse.isEmpty ? cleanStepText : committedProse + cleanStepText
                     }
 
                     // Partition read-only auto-runnable tools vs approval-gated actions
@@ -1334,6 +1333,33 @@ final class WorkspaceViewModel: ObservableObject {
                     // Collect any approval-gated actions (Code Mode edits/commands, or whole-file read prompts)
                     if !approvalActions.isEmpty {
                         finalPendingActions.append(contentsOf: approvalActions)
+                    }
+
+                    // Auto-continue seamlessly when `finish_reason == "length"` (up to 2 continuations)
+                    if autoRunnable.isEmpty
+                        && approvalActions.isEmpty
+                        && streamResult.finishReason == "length"
+                        && autoContinueCount < 2
+                        && !cleanStepText.isEmpty {
+                        autoContinueCount += 1
+                        committedProse += cleanStepText
+                        let trimmedStepThinking = currentStepThinking.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !trimmedStepThinking.isEmpty {
+                            committedThinking = committedThinking.isEmpty
+                                ? trimmedStepThinking
+                                : committedThinking + "\n\n---\n\n" + trimmedStepThinking
+                        }
+                        if let idx = self.messages.firstIndex(where: { $0.id == messageID }) {
+                            self.messages[idx].thinkingContent = committedThinking
+                            self.messages[idx].content = committedProse
+                        }
+                        turnMessages.append(["role": "assistant", "content": cleanStepText])
+                        turnMessages.append([
+                            "role": "user",
+                            "content": "Continue seamlessly from the exact word where you cut off. Do not repeat anything already written."
+                        ])
+                        recalculateContextTokens(from: turnMessages)
+                        continue
                     }
 
                     // If zero tool calls came back:
@@ -1398,7 +1424,10 @@ final class WorkspaceViewModel: ObservableObject {
                             }
                             if let idx = self.messages.firstIndex(where: { $0.id == messageID }) {
                                 self.messages[idx].thinkingContent = committedThinking
-                                self.messages[idx].content = cleanStepText
+                                self.messages[idx].content = committedProse.isEmpty ? cleanStepText : committedProse + cleanStepText
+                            }
+                            if let inlineSummary = extractedInlineSummary {
+                                self.recordInlineTurnSummary(inlineSummary)
                             }
                             break
                         }
@@ -1505,6 +1534,9 @@ final class WorkspaceViewModel: ObservableObject {
                     self.finishThinkingPhase(at: idx)
                     self.messages[idx].isStreaming = false
                     self.messages[idx].actions = finalPendingActions
+                    self.messages[idx].responseDurationSeconds = Date().timeIntervalSince(turnStartTime)
+                    self.messages[idx].inputTokens = totalInputTokens
+                    self.messages[idx].outputTokens = totalOutputTokens
 
                     // Auto-open the first file change diff in right pane
                     if let firstDiff = finalPendingActions.first(where: { $0.kind == .editFile || $0.kind == .createFile }) {

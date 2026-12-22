@@ -5,21 +5,51 @@ struct SessionSummaryEntry: Identifiable, Equatable {
     var timestamp: String
     var topic: String
     var bullets: String
+    var chatID: String?
+    var chatTitle: String?
 
     init(
         id: UUID = UUID(),
         timestamp: String,
         topic: String,
-        bullets: String
+        bullets: String,
+        chatID: String? = nil,
+        chatTitle: String? = nil
     ) {
         self.id = id
         self.timestamp = timestamp
         self.topic = topic
         self.bullets = bullets
+        self.chatID = chatID
+        self.chatTitle = chatTitle
+    }
+
+    var shortChatID: String? {
+        guard let chatID = chatID?.trimmingCharacters(in: .whitespacesAndNewlines), !chatID.isEmpty else {
+            return nil
+        }
+        return String(chatID.prefix(6)).lowercased()
+    }
+
+    var displayTitle: String {
+        if let title = chatTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
+            return title
+        }
+        return topic
     }
 
     var headerLine: String {
-        "### [\(timestamp)] \(topic)"
+        let trimmedTitle = chatTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let idSuffix: String
+        if let cid = chatID?.trimmingCharacters(in: .whitespacesAndNewlines), !cid.isEmpty {
+            idSuffix = " [id:\(cid)]"
+        } else {
+            idSuffix = ""
+        }
+        if !trimmedTitle.isEmpty {
+            return "### [\(timestamp)] \(trimmedTitle) | \(topic)\(idSuffix)"
+        }
+        return "### [\(timestamp)] \(topic)\(idSuffix)"
     }
 
     /// Extracts the project folder portion before an optional " (Stack)" suffix.
@@ -81,8 +111,8 @@ final class MemoryService {
         let home = FileManager.default.homeDirectoryForCurrentUser
         self.directoryURL = home.appendingPathComponent(".thinkcodestudio", isDirectory: true)
         self.userRulesURL = directoryURL.appendingPathComponent("user_rules.md")
-        self.sessionSummariesURL = directoryURL.appendingPathComponent("session_summaries.md")
-        self.archiveSummariesURL = directoryURL.appendingPathComponent("session_summaries_archive.md")
+        self.sessionSummariesURL = directoryURL.appendingPathComponent("chat_summaries.md")
+        self.archiveSummariesURL = directoryURL.appendingPathComponent("chat_summaries_archive.md")
         ensureStorageInitialized()
     }
 
@@ -94,9 +124,22 @@ final class MemoryService {
         if !fm.fileExists(atPath: userRulesURL.path) {
             try? Self.defaultUserRulesTemplate.write(to: userRulesURL, atomically: true, encoding: .utf8)
         }
+
+        // Migrate legacy `session_summaries.md` -> `chat_summaries.md` seamlessly
+        let legacySummariesURL = directoryURL.appendingPathComponent("session_summaries.md")
         if !fm.fileExists(atPath: sessionSummariesURL.path) {
-            let header = "# ThinkCode Studio — Session Summaries\n\n"
-            try? header.write(to: sessionSummariesURL, atomically: true, encoding: .utf8)
+            if fm.fileExists(atPath: legacySummariesURL.path) {
+                try? fm.copyItem(at: legacySummariesURL, to: sessionSummariesURL)
+            } else {
+                let header = "# ThinkCode Studio — Chat Summaries\n\n"
+                try? header.write(to: sessionSummariesURL, atomically: true, encoding: .utf8)
+            }
+        }
+
+        // Migrate legacy `session_summaries_archive.md` -> `chat_summaries_archive.md` seamlessly
+        let legacyArchiveURL = directoryURL.appendingPathComponent("session_summaries_archive.md")
+        if !fm.fileExists(atPath: archiveSummariesURL.path) && fm.fileExists(atPath: legacyArchiveURL.path) {
+            try? fm.copyItem(at: legacyArchiveURL, to: archiveSummariesURL)
         }
     }
 
@@ -145,8 +188,8 @@ final class MemoryService {
 
         let body = active.map(\.markdownBlock).joined(separator: "\n\n")
         let fullText = body.isEmpty
-            ? "# ThinkCode Studio — Session Summaries\n\n"
-            : "# ThinkCode Studio — Session Summaries\n\n\(body)\n"
+            ? "# ThinkCode Studio — Chat Summaries\n\n"
+            : "# ThinkCode Studio — Chat Summaries\n\n\(body)\n"
         do {
             try fullText.write(to: sessionSummariesURL, atomically: true, encoding: .utf8)
             return true
@@ -187,6 +230,94 @@ final class MemoryService {
         return Array(current.prefix(Self.maxActiveSummaries))
     }
 
+    /// Updates an existing card matching `chatID` in place (moving it to top),
+    /// or creates a brand-new card when `chatID` is seen for the first time.
+    @discardableResult
+    func upsertChatSummary(
+        chatID: String,
+        chatTitle: String,
+        projectName: String,
+        stackTag: String? = nil,
+        bullets: [String],
+        date: Date = Date()
+    ) -> [SessionSummaryEntry] {
+        let cleanBullets = bullets
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard !cleanBullets.isEmpty else { return loadSessionSummaries() }
+
+        let baseProject = projectName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? "General Session"
+            : projectName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanedStack = stackTag?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let formattedTopic: String
+        if let cleanedStack, !cleanedStack.isEmpty, !baseProject.contains("(") {
+            formattedTopic = "\(baseProject) (\(cleanedStack))"
+        } else {
+            formattedTopic = baseProject
+        }
+        let resolvedTitle = chatTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? baseProject
+            : chatTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let formattedBody = cleanBullets.joined(separator: "\n")
+        let timestamp = Self.timestampFormatter.string(from: date)
+
+        var current = loadSessionSummaries()
+        if let existingIdx = current.firstIndex(where: { $0.chatID?.caseInsensitiveCompare(chatID) == .orderedSame }) {
+            var updated = current.remove(at: existingIdx)
+            updated.timestamp = timestamp
+            updated.topic = formattedTopic
+            updated.chatTitle = resolvedTitle
+            updated.bullets = formattedBody
+            current.insert(updated, at: 0)
+        } else {
+            let entry = SessionSummaryEntry(
+                timestamp: timestamp,
+                topic: formattedTopic,
+                bullets: formattedBody,
+                chatID: chatID,
+                chatTitle: resolvedTitle
+            )
+            current.insert(entry, at: 0)
+        }
+
+        saveSessionSummaries(current)
+        return Array(current.prefix(Self.maxActiveSummaries))
+    }
+
+    /// Removes any summary entry matching `chatID` from both `chat_summaries.md`
+    /// and `chat_summaries_archive.md`.
+    @discardableResult
+    func deleteChatSummary(chatID: String) -> [SessionSummaryEntry] {
+        let target = chatID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !target.isEmpty else { return loadSessionSummaries() }
+
+        let current = loadSessionSummaries()
+        let filteredActive = current.filter {
+            $0.chatID?.caseInsensitiveCompare(target) != .orderedSame
+        }
+        if filteredActive.count != current.count {
+            saveSessionSummaries(filteredActive)
+        }
+
+        if let rawArchive = try? String(contentsOf: archiveSummariesURL, encoding: .utf8) {
+            let archived = parseSummaries(from: rawArchive)
+            let filteredArchive = archived.filter {
+                $0.chatID?.caseInsensitiveCompare(target) != .orderedSame
+            }
+            if filteredArchive.count != archived.count {
+                let body = filteredArchive.map(\.markdownBlock).joined(separator: "\n\n")
+                let fullText = body.isEmpty
+                    ? "# ThinkCode Studio — Archived Chat Summaries\n\n"
+                    : "# ThinkCode Studio — Archived Chat Summaries\n\n\(body)\n"
+                try? fullText.write(to: archiveSummariesURL, atomically: true, encoding: .utf8)
+            }
+        }
+
+        return Array(filteredActive.prefix(Self.maxActiveSummaries))
+    }
+
     /// Prioritizes latest `projectLimit` summaries matching the active project folder,
     /// followed by `globalLimit` most recent other summaries.
     func prioritizedEntries(
@@ -218,10 +349,18 @@ final class MemoryService {
 
     func latestSummariesForPrompt(
         currentProjectName: String? = nil,
+        excludingChatID: String? = nil,
         projectLimit: Int = 5,
         globalLimit: Int = 2
     ) -> String {
-        let all = loadSessionSummaries()
+        let all = loadSessionSummaries().filter { entry in
+            guard let excludeID = excludingChatID?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !excludeID.isEmpty,
+                  let entryID = entry.chatID else {
+                return true
+            }
+            return entryID.caseInsensitiveCompare(excludeID) != .orderedSame
+        }
         guard !all.isEmpty else { return "" }
         let (matched, global) = prioritizedEntries(
             from: all,
@@ -269,16 +408,28 @@ final class MemoryService {
 
         var currentTimestamp: String?
         var currentTopic: String?
+        var currentChatID: String?
+        var currentChatTitle: String?
         var currentLines: [String] = []
 
         func flushCurrent() {
             guard let ts = currentTimestamp, let topic = currentTopic else { return }
             let body = currentLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
             if !body.isEmpty {
-                entries.append(SessionSummaryEntry(timestamp: ts, topic: topic, bullets: body))
+                entries.append(
+                    SessionSummaryEntry(
+                        timestamp: ts,
+                        topic: topic,
+                        bullets: body,
+                        chatID: currentChatID,
+                        chatTitle: currentChatTitle
+                    )
+                )
             }
             currentTimestamp = nil
             currentTopic = nil
+            currentChatID = nil
+            currentChatTitle = nil
             currentLines.removeAll()
         }
 
@@ -289,8 +440,25 @@ final class MemoryService {
                 let afterPrefix = String(trimmed.dropFirst(5))
                 if let closeBracket = afterPrefix.firstIndex(of: "]") {
                     currentTimestamp = String(afterPrefix[..<closeBracket]).trimmingCharacters(in: .whitespaces)
-                    let topicPart = String(afterPrefix[afterPrefix.index(after: closeBracket)...]).trimmingCharacters(in: .whitespaces)
-                    currentTopic = topicPart.isEmpty ? "Session" : topicPart
+                    var remainder = String(afterPrefix[afterPrefix.index(after: closeBracket)...]).trimmingCharacters(in: .whitespaces)
+
+                    // Parse optional trailing `[id:<chatID>]`
+                    if let idRegex = try? NSRegularExpression(pattern: #"\s*\[id:([^\]]+)\]\s*$"#, options: []),
+                       let match = idRegex.firstMatch(in: remainder, range: NSRange(location: 0, length: (remainder as NSString).length)) {
+                        let ns = remainder as NSString
+                        currentChatID = ns.substring(with: match.range(at: 1)).trimmingCharacters(in: .whitespaces)
+                        remainder = ns.replacingCharacters(in: match.range, with: "").trimmingCharacters(in: .whitespaces)
+                    }
+
+                    // Parse optional `<Chat Title> | <ProjectName (Stack)>`
+                    if let sepRange = remainder.range(of: " | ") {
+                        let parsedTitle = String(remainder[..<sepRange.lowerBound]).trimmingCharacters(in: .whitespaces)
+                        let parsedTopic = String(remainder[sepRange.upperBound...]).trimmingCharacters(in: .whitespaces)
+                        currentChatTitle = parsedTitle.isEmpty ? nil : parsedTitle
+                        currentTopic = parsedTopic.isEmpty ? "Session" : parsedTopic
+                    } else {
+                        currentTopic = remainder.isEmpty ? "Session" : remainder
+                    }
                 } else {
                     currentTimestamp = "Unknown"
                     currentTopic = afterPrefix.isEmpty ? "Session" : afterPrefix
